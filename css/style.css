@@ -7,3 +7,6 @@ body {
 canvas {
     max-width: 100%;
 }
+
+/* Képernyőzár: háttérbe kerüléskor / zároláskor semmi ne látsszon a zárképernyőn kívül */
+body.pk-privacy > :not(#lockModal) { visibility: hidden !important; }

@@ -105,6 +105,10 @@ function formatMoney(amount, currency) {
 
 async function init() {
     setupModalClosing();
+    if (Store.isLocked()) {
+        showLock();
+        return;
+    }
     if (!Store.hasToken()) {
         showLogin();
         return;
@@ -132,9 +136,160 @@ async function init() {
     renderSettingsInfo();
 }
 
+// ------------------------------------------------------------ Képernyőzár (PIN)
+
+let hiddenAt = 0;
+let lastActivity = Date.now();
+let locking = false;
+const IDLE_LOCK_MS = 5 * 60 * 1000;
+
+function showLock() {
+    document.getElementById('lockModal').classList.remove('hidden');
+    document.getElementById('unlock-error').classList.add('hidden');
+    const input = document.getElementById('unlock-pin');
+    input.value = '';
+    setTimeout(() => input.focus(), 50);
+}
+
+async function submitUnlock(e) {
+    e.preventDefault();
+    const btn = document.getElementById('unlock-submit');
+    const err = document.getElementById('unlock-error');
+    const input = document.getElementById('unlock-pin');
+    btn.disabled = true;
+    btn.textContent = 'Feloldás…';
+    err.classList.add('hidden');
+    try {
+        await Store.unlock(input.value);
+        input.value = '';
+        document.getElementById('lockModal').classList.add('hidden');
+        lastActivity = Date.now();
+        init();
+    } catch (ex) {
+        input.value = '';
+        err.textContent = ex.message;
+        err.classList.remove('hidden');
+        input.focus();
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Feloldás';
+    }
+}
+
+function forgotPin() {
+    if (!confirm('Az elfelejtett PIN nem állítható vissza. Kijelentkezel ezen az eszközön, és újra meg kell adnod a GitHub-tokent (az adataid a GitHubon maradnak). Folytatod?')) return;
+    Store.logout();
+    location.reload();
+}
+
+// Zároláskor újratölt, így a képernyőn és a memóriában sem marad adat
+function lockNow() {
+    if (!Store.pinEnabled()) return;
+    locking = true;
+    Store.lock();
+    document.body.classList.add('pk-privacy');
+    location.reload();
+}
+
+// Háttérbe kerüléskor azonnal elrejti a tartalmat (pl. az alkalmazásváltó előnézete elől),
+// visszatéréskor a beállított idő után zárol
+document.addEventListener('visibilitychange', () => {
+    if (!Store.pinEnabled() || Store.isLocked()) return;
+    if (document.hidden) {
+        hiddenAt = Date.now();
+        document.body.classList.add('pk-privacy');
+        if (Store.lockTimeout() === 0) lockNow();
+    } else if (Date.now() - hiddenAt >= Store.lockTimeout() * 1000) {
+        lockNow();
+    } else {
+        document.body.classList.remove('pk-privacy');
+        lastActivity = Date.now();
+    }
+});
+['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach(ev =>
+    document.addEventListener(ev, () => { lastActivity = Date.now(); }, { passive: true, capture: true }));
+setInterval(() => {
+    if (Store.pinEnabled() && !Store.isLocked() && !document.hidden && Date.now() - lastActivity > IDLE_LOCK_MS) lockNow();
+}, 15 * 1000);
+
+function renderLockSettings() {
+    const on = Store.pinEnabled();
+    document.getElementById('nav-lock').classList.toggle('hidden', !on);
+    const status = document.getElementById('lock-status');
+    if (!status) return;
+    status.innerHTML = on
+        ? '<span class="text-emerald-700 font-semibold"><i class="fa-solid fa-circle-check mr-1"></i>Bekapcsolva ezen az eszközön.</span>'
+        : 'Kikapcsolva ezen az eszközön.';
+    document.getElementById('lock-on').classList.toggle('hidden', !on);
+    document.getElementById('lock-off').classList.toggle('hidden', on);
+    document.getElementById('lock-timeout').value = String(Store.lockTimeout());
+}
+
+function pinError(message) {
+    const err = document.getElementById('pin-error');
+    err.textContent = message || '';
+    err.classList.toggle('hidden', !message);
+}
+
+function clearPinInputs() {
+    ['pin-new', 'pin-new2', 'pin-cur', 'pin-chg', 'pin-chg2'].forEach(id => { document.getElementById(id).value = ''; });
+}
+
+async function enablePin(e) {
+    e.preventDefault();
+    pinError('');
+    const a = document.getElementById('pin-new').value, b = document.getElementById('pin-new2').value;
+    if (a !== b) return pinError('A két PIN nem egyezik.');
+    try {
+        await Store.setPin(a);
+        clearPinInputs();
+        showToast('PIN bekapcsolva');
+    } catch (ex) {
+        pinError(ex.message);
+    }
+    renderLockSettings();
+}
+
+async function changePin(e) {
+    e.preventDefault();
+    pinError('');
+    const cur = document.getElementById('pin-cur').value;
+    const a = document.getElementById('pin-chg').value, b = document.getElementById('pin-chg2').value;
+    if (!a) return pinError('Add meg az új PIN-t.');
+    if (a !== b) return pinError('A két új PIN nem egyezik.');
+    try {
+        await Store.changePin(cur, a);
+        clearPinInputs();
+        showToast('PIN megváltoztatva');
+    } catch (ex) {
+        pinError(ex.message);
+    }
+    renderLockSettings();
+}
+
+async function disablePin() {
+    pinError('');
+    const cur = document.getElementById('pin-cur').value;
+    if (!cur) return pinError('A kikapcsoláshoz add meg a jelenlegi PIN-t.');
+    if (!confirm('Kikapcsolod a PIN-zárat? A token ezután titkosítás nélkül lesz tárolva ezen az eszközön.')) return;
+    try {
+        await Store.removePin(cur);
+        clearPinInputs();
+        showToast('PIN kikapcsolva');
+    } catch (ex) {
+        pinError(ex.message);
+    }
+    renderLockSettings();
+}
+
+function saveLockTimeout() {
+    Store.setLockTimeout(Number(document.getElementById('lock-timeout').value));
+    showToast('Mentve');
+}
+
 // Ha az app a háttérből visszajön (pl. telefonon közben máshol módosítottál), friss adatot tölt
 async function reloadIfStale() {
-    if (!Store.hasToken() || Store.age() < 60 * 1000) return;
+    if (locking || !Store.hasToken() || Store.age() < 60 * 1000) return;
     const openModal = ['accountModal', 'goalModal', 'incomeModal', 'transferModal']
         .some(id => !document.getElementById(id).classList.contains('hidden'));
     if (openModal) return; // ne írjuk felül az épp kitöltött űrlap alatti adatokat
@@ -1475,6 +1630,7 @@ function setSyncStatus(msg) {
 const fmtDateHu = iso => iso ? iso.replace(/-/g, '. ') + '.' : '';
 
 function renderSettingsInfo() {
+    renderLockSettings();
     const c = Store.config();
     const info = document.getElementById('settings-info');
     if (info) info.textContent = `Adatrepó: ${c.owner}/${c.repo} · fájl: ${c.path} · ág: ${c.branch}`;

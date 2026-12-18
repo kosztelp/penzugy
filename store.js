@@ -44,7 +44,113 @@ const Store = (() => {
     function setConfig(c) {
         storageSet('pk_cfg', JSON.stringify({ owner: c.owner, repo: c.repo, path: c.path, branch: c.branch }));
     }
-    const token = () => storageGet('pk_token');
+
+    // ------------------------------------------------------------ Képernyőzár (PIN)
+    // Ha be van kapcsolva, a token nem sima szövegként van a localStorage-ban, hanem
+    // a PIN-ből származtatott kulccsal (PBKDF2-SHA256 → AES-GCM) titkosítva ('pk_token_enc').
+    // Feloldás után a token és a kulcs csak a memóriában van; zároláskor az app újratölt.
+    const PIN_ITER = 600000;
+    const PIN_MIN = 6;
+    let memToken = null;   // feloldott token
+    let pinKey = null;     // PIN-ből származtatott, nem exportálható AES-kulcs
+    let pinSalt = null;
+    const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+    const unb64 = str => Uint8Array.from(atob(str), ch => ch.charCodeAt(0));
+    function lockRecord() {
+        try { return JSON.parse(storageGet('pk_token_enc') || 'null'); } catch (e) { return null; }
+    }
+    const pinEnabled = () => !!lockRecord();
+    const isLocked = () => pinEnabled() && memToken === null;
+    const token = () => pinEnabled() ? memToken : storageGet('pk_token');
+
+    function checkCrypto() {
+        if (!(window.crypto && crypto.subtle)) fail('Ez a böngésző nem támogatja a titkosítást (csak HTTPS-en működik).', 400);
+    }
+    async function deriveKey(pin, salt, iter) {
+        const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
+        return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' },
+            base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    }
+    async function encryptToken(t) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, pinKey, new TextEncoder().encode(t));
+        return storageSet('pk_token_enc', JSON.stringify({ v: 1, iter: PIN_ITER, salt: b64(pinSalt), iv: b64(iv), ct: b64(ct) }));
+    }
+    // Token mentése: PIN mellett titkosítva, egyébként a régi módon
+    async function storeToken(t) {
+        if (!pinEnabled()) return storageSet('pk_token', t);
+        if (!pinKey) fail('Előbb oldd fel a zárat.', 401);
+        if (!(await encryptToken(t))) return false;
+        memToken = t;
+        return true;
+    }
+
+    function lockWait() {
+        const until = Number(storageGet('pk_lock_until') || 0);
+        return Math.max(0, until - Date.now());
+    }
+    async function unlock(pin) {
+        checkCrypto();
+        const rec = lockRecord();
+        if (!rec) return;
+        const wait = lockWait();
+        if (wait) fail(`Túl sok hibás próbálkozás. Várj még ${Math.ceil(wait / 1000)} másodpercet.`, 429);
+        const salt = unb64(rec.salt);
+        const key = await deriveKey(pin || '', salt, rec.iter || PIN_ITER);
+        try {
+            const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(rec.iv) }, key, unb64(rec.ct));
+            memToken = new TextDecoder().decode(pt);
+            pinKey = key; pinSalt = salt;
+            storageSet('pk_lock_fails', null);
+            storageSet('pk_lock_until', null);
+        } catch (e) {
+            // 5 hibás próbálkozás után egyre hosszabb várakozás (30 mp, 1 perc, 2 perc … legfeljebb 1 óra)
+            const fails = Number(storageGet('pk_lock_fails') || 0) + 1;
+            storageSet('pk_lock_fails', String(fails));
+            if (fails >= 5) storageSet('pk_lock_until', String(Date.now() + Math.min(3600, 30 * 2 ** (fails - 5)) * 1000));
+            fail('Hibás PIN.', 400);
+        }
+    }
+    // PIN bekapcsolása vagy cseréje (csak feloldott állapotban)
+    async function setPin(pin) {
+        checkCrypto();
+        if (!pin || pin.length < PIN_MIN) fail(`A PIN legalább ${PIN_MIN} karakter legyen.`, 400);
+        const t = token();
+        if (!t) fail('Nincs token ezen az eszközön.', 400);
+        pinSalt = crypto.getRandomValues(new Uint8Array(16));
+        pinKey = await deriveKey(pin, pinSalt, PIN_ITER);
+        if (!(await encryptToken(t))) fail('A böngésző nem engedi az adatok tárolását.', 400);
+        memToken = t;
+        storageSet('pk_token', null);
+    }
+    async function verifyPin(pin) {
+        const rec = lockRecord();
+        if (!rec) return;
+        const saved = memToken;
+        await unlock(pin);   // hibánál kivételt dob, és számolja a hibás próbálkozást
+        memToken = saved;
+    }
+    async function removePin(currentPin) {
+        await verifyPin(currentPin);
+        if (!memToken) fail('Nincs token ezen az eszközön.', 400);
+        if (!storageSet('pk_token', memToken)) fail('A böngésző nem engedi az adatok tárolását.', 400);
+        storageSet('pk_token_enc', null);
+        pinKey = null; pinSalt = null; memToken = null;
+    }
+    async function changePin(currentPin, newPin) {
+        await verifyPin(currentPin);
+        await setPin(newPin);
+    }
+    function lock() {
+        memToken = null;
+        data = null; sha = null;
+    }
+    // Hány másodperc háttérben töltött idő után zároljon (0 = azonnal)
+    function lockTimeout() {
+        const v = Number(storageGet('pk_lock_timeout'));
+        return Number.isFinite(v) && storageGet('pk_lock_timeout') !== null ? v : 60;
+    }
+    function setLockTimeout(sec) { storageSet('pk_lock_timeout', String(sec)); }
 
     // ------------------------------------------------------------ Token lejárata
     // A GitHub a lejárati időt a 'GitHub-Authentication-Token-Expiration' fejlécben küldi.
@@ -816,13 +922,14 @@ const Store = (() => {
 
     // ------------------------------------------------------------ Kapcsolat ellenőrzése (belépéskor)
     async function connect(newToken, newCfg, newExpiry) {
-        const prevToken = token(), prevCfg = storageGet('pk_cfg');
+        const prevToken = storageGet('pk_token'), prevEnc = storageGet('pk_token_enc'), prevMem = memToken;
+        const prevCfg = storageGet('pk_cfg');
         const prevAuto = storageGet('pk_token_exp_auto'), prevManual = storageGet('pk_token_exp_manual');
         if (!newToken) fail('Add meg a tokent');
         // Új token: a régi token lejárati adatai már nem érvényesek
         storageSet('pk_token_exp_auto', null);
         storageSet('pk_token_exp_manual', newExpiry || null);
-        if (!storageSet('pk_token', newToken)) {
+        if (!(await storeToken(newToken))) {
             fail('A böngésző nem engedi az adatok tárolását (privát mód?).', 400);
         }
         setConfig({ ...config(), ...newCfg });
@@ -832,6 +939,8 @@ const Store = (() => {
             return { isNew: sha === null };
         } catch (e) {
             storageSet('pk_token', prevToken);
+            storageSet('pk_token_enc', prevEnc);
+            memToken = prevMem;
             storageSet('pk_cfg', prevCfg);
             storageSet('pk_token_exp_auto', prevAuto);
             storageSet('pk_token_exp_manual', prevManual);
@@ -844,12 +953,16 @@ const Store = (() => {
         storageSet('pk_token', null);
         storageSet('pk_token_exp_auto', null);
         storageSet('pk_token_exp_manual', null);
+        ['pk_token_enc', 'pk_lock_fails', 'pk_lock_until', 'pk_lock_timeout'].forEach(k => storageSet(k, null));
+        memToken = null; pinKey = null; pinSalt = null;
         data = null; sha = null;
     }
 
     return {
         request, load, reloadPrices, triggerPriceUpdate, exportJson, exportCsv,
         connect, logout, hasToken, config, tokenInfo, setManualExpiry,
+        pinEnabled, isLocked, unlock, setPin, changePin, removePin, lock, lockTimeout, setLockTimeout,
+        pinMin: PIN_MIN,
         dataUrl: () => {
             const c = config();
             return `https://github.com/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}`;

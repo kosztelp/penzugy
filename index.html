@@ -44,6 +44,9 @@
                 <i class="fa-solid fa-gear w-5"></i> Beállítások
                 <span id="nav-settings-badge" class="hidden ml-auto w-2.5 h-2.5 rounded-full bg-amber-400" title="A token hamarosan lejár"></span>
             </button>
+            <button onclick="lockNow()" id="nav-lock" class="hidden w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-800 rounded-xl transition-colors text-left">
+                <i class="fa-solid fa-lock w-5"></i> Zárolás
+            </button>
         </nav>
         <div class="p-4 text-xs text-slate-500 text-center">
             Pénzügyi Követő v3.1
@@ -269,6 +272,44 @@
                         <p id="new-token-error" class="hidden mb-3 text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl p-3"></p>
                         <button type="submit" id="new-token-submit" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-colors">Token cseréje</button>
                     </form>
+                </div>
+
+                <!-- Képernyőzár -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <h3 class="text-lg font-bold text-slate-700 mb-2 flex items-center gap-2"><i class="fa-solid fa-lock text-indigo-500"></i> Képernyőzár (PIN)</h3>
+                    <p id="lock-status" class="text-sm text-slate-500 mb-4"></p>
+
+                    <form id="lock-off" onsubmit="enablePin(event)" autocomplete="off" class="hidden">
+                        <p class="text-sm text-slate-500 mb-3">Bekapcsolás után az app PIN-t kér megnyitáskor és ha a háttérből visszatérsz. A tokent a PIN-nel titkosítva tárolja ezen az eszközön. A PIN-t külön kell beállítani minden eszközön.</p>
+                        <input type="password" id="pin-new" required autocomplete="new-password" inputmode="numeric" placeholder="Új PIN (legalább 6 karakter)" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all mb-2">
+                        <input type="password" id="pin-new2" required autocomplete="new-password" inputmode="numeric" placeholder="Új PIN még egyszer" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all mb-3">
+                        <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-colors">PIN bekapcsolása</button>
+                    </form>
+
+                    <div id="lock-on" class="hidden space-y-5">
+                        <div class="flex flex-wrap gap-2 items-center">
+                            <label class="text-sm text-slate-600" for="lock-timeout">Zárolás, ha az app a háttérbe kerül:</label>
+                            <select id="lock-timeout" onchange="saveLockTimeout()" class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                <option value="0">azonnal</option>
+                                <option value="60">1 perc után</option>
+                                <option value="300">5 perc után</option>
+                                <option value="900">15 perc után</option>
+                            </select>
+                            <button type="button" onclick="lockNow()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-lock w-5"></i> Zárolás most</button>
+                        </div>
+                        <p class="text-xs text-slate-400 -mt-3">5 perc tétlenség után akkor is zárol, ha az app előtérben van.</p>
+                        <form onsubmit="changePin(event)" autocomplete="off" class="border-t border-slate-100 pt-5">
+                            <h4 class="font-semibold text-slate-700 mb-3">PIN cseréje vagy kikapcsolása</h4>
+                            <input type="password" id="pin-cur" required autocomplete="current-password" inputmode="numeric" placeholder="Jelenlegi PIN" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all mb-2">
+                            <input type="password" id="pin-chg" autocomplete="new-password" inputmode="numeric" placeholder="Új PIN (cseréhez)" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all mb-2">
+                            <input type="password" id="pin-chg2" autocomplete="new-password" inputmode="numeric" placeholder="Új PIN még egyszer" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all mb-3">
+                            <div class="flex flex-wrap gap-2">
+                                <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-colors">PIN cseréje</button>
+                                <button type="button" onclick="disablePin()" class="bg-white border border-red-200 text-red-600 hover:bg-red-50 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors">PIN kikapcsolása</button>
+                            </div>
+                        </form>
+                    </div>
+                    <p id="pin-error" class="hidden mt-3 text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl p-3"></p>
                 </div>
 
                 <!-- Adatok -->
@@ -645,6 +686,20 @@
                 <p id="login-error" class="hidden mb-4 text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl p-3"></p>
                 <button type="submit" id="login-submit" class="w-full px-5 py-3 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">Belépés</button>
             </form>
+        </div>
+    </div>
+
+    <!-- Képernyőzár -->
+    <div id="lockModal" class="fixed inset-0 bg-slate-900 hidden flex items-center justify-center z-[80] p-4 overflow-y-auto">
+        <div class="bg-white rounded-2xl p-6 md:p-8 w-full max-w-sm shadow-2xl my-auto text-center">
+            <h3 class="text-2xl font-bold text-slate-800 mb-2"><i class="fa-solid fa-lock text-indigo-500 mr-2"></i>Zárolva</h3>
+            <p class="text-sm text-slate-500 mb-5">Add meg a PIN-kódodat.</p>
+            <form onsubmit="submitUnlock(event)" autocomplete="off">
+                <input type="password" id="unlock-pin" required autocomplete="current-password" inputmode="numeric" placeholder="PIN" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all mb-4 text-center text-lg tracking-widest">
+                <p id="unlock-error" class="hidden mb-4 text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl p-3"></p>
+                <button type="submit" id="unlock-submit" class="w-full px-5 py-3 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">Feloldás</button>
+            </form>
+            <button type="button" onclick="forgotPin()" class="mt-4 text-sm text-slate-500 underline">Elfelejtettem a PIN-t</button>
         </div>
     </div>
 
