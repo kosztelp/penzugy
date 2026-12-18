@@ -11,7 +11,7 @@ const Store = (() => {
     const ACCOUNT_TYPES = ['Bank', 'Bróker', 'Állampapír', 'Készpénz'];
     const ACCOUNT_KINDS = ['manual', 'stock', 'bond'];
     const CURRENCIES = ['HUF', 'EUR', 'USD', 'GBP', 'CHF'];
-    const INCOME_CATEGORIES = ['Fizetés', 'Eladás', 'Kamat / osztalék', 'Ajándék', 'Visszatérítés', 'Egyéb'];
+    const INCOME_CATEGORIES = ['Fizetés', 'Ösztöndíj', 'Zsebpénz', 'Eladás', 'Kamat / osztalék', 'Ajándék', 'Visszatérítés', 'Egyéb'];
     const TICKER_RE = /^[A-Z0-9.\-=^]{1,20}$/;
     const STALE_RATES_MS = 2 * 24 * 3600 * 1000;
 
