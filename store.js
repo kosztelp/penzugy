@@ -45,6 +45,35 @@ const Store = (() => {
         storageSet('pk_cfg', JSON.stringify({ owner: c.owner, repo: c.repo, path: c.path, branch: c.branch }));
     }
     const token = () => storageGet('pk_token');
+
+    // ------------------------------------------------------------ Token lejárata
+    // A GitHub a lejárati időt a 'GitHub-Authentication-Token-Expiration' fejlécben küldi.
+    // Ha a böngésző ezt nem engedi kiolvasni, a lejárat kézzel is megadható a Beállításokban.
+    function parseExpiry(raw) {
+        if (!raw) return null;
+        const norm = raw.trim().replace(' UTC', 'Z').replace(' ', 'T').replace(/ ?([+-]\d{2})(\d{2})$/, '$1:$2');
+        const d = new Date(norm);
+        return isNaN(d) ? null : d.toISOString().slice(0, 10);
+    }
+    function noteTokenExpiry(res) {
+        const exp = parseExpiry(res.headers.get('github-authentication-token-expiration'));
+        if (exp) storageSet('pk_token_exp_auto', exp);
+    }
+    function tokenInfo() {
+        const auto = storageGet('pk_token_exp_auto');
+        const manual = storageGet('pk_token_exp_manual');
+        const expires = auto || manual || null;
+        let daysLeft = null;
+        if (expires) {
+            const today = new Date(todayIso() + 'T00:00:00Z');
+            daysLeft = Math.round((new Date(expires + 'T00:00:00Z') - today) / 86400000);
+        }
+        return { hasToken: !!token(), expires, source: auto ? 'github' : manual ? 'manual' : null, daysLeft };
+    }
+    function setManualExpiry(iso) {
+        if (iso && !/^\d{4}-\d{2}-\d{2}$/.test(iso)) fail('Érvénytelen dátum');
+        storageSet('pk_token_exp_manual', iso || null);
+    }
     const hasToken = () => !!token();
 
     // ------------------------------------------------------------ Hibák
@@ -77,6 +106,7 @@ const Store = (() => {
         } catch (e) {
             throw new ApiError('A GitHub nem érhető el. Van internetkapcsolat?', 0);
         }
+        noteTokenExpiry(res);
         if (res.status === 401) {
             throw new ApiError('A GitHub-token érvénytelen vagy lejárt. Adj meg újat.', 401, { auth: true });
         }
@@ -785,8 +815,13 @@ const Store = (() => {
     }
 
     // ------------------------------------------------------------ Kapcsolat ellenőrzése (belépéskor)
-    async function connect(newToken, newCfg) {
+    async function connect(newToken, newCfg, newExpiry) {
         const prevToken = token(), prevCfg = storageGet('pk_cfg');
+        const prevAuto = storageGet('pk_token_exp_auto'), prevManual = storageGet('pk_token_exp_manual');
+        if (!newToken) fail('Add meg a tokent');
+        // Új token: a régi token lejárati adatai már nem érvényesek
+        storageSet('pk_token_exp_auto', null);
+        storageSet('pk_token_exp_manual', newExpiry || null);
         if (!storageSet('pk_token', newToken)) {
             fail('A böngésző nem engedi az adatok tárolását (privát mód?).', 400);
         }
@@ -798,6 +833,8 @@ const Store = (() => {
         } catch (e) {
             storageSet('pk_token', prevToken);
             storageSet('pk_cfg', prevCfg);
+            storageSet('pk_token_exp_auto', prevAuto);
+            storageSet('pk_token_exp_manual', prevManual);
             data = null;
             throw e;
         }
@@ -805,12 +842,18 @@ const Store = (() => {
 
     function logout() {
         storageSet('pk_token', null);
+        storageSet('pk_token_exp_auto', null);
+        storageSet('pk_token_exp_manual', null);
         data = null; sha = null;
     }
 
     return {
         request, load, reloadPrices, triggerPriceUpdate, exportJson, exportCsv,
-        connect, logout, hasToken, config,
+        connect, logout, hasToken, config, tokenInfo, setManualExpiry,
+        dataUrl: () => {
+            const c = config();
+            return `https://github.com/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}`;
+        },
         age: () => Date.now() - loadedAt,
         pricesUpdatedAt: () => prices.updated_at,
         isNewFile: () => sha === null,

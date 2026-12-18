@@ -235,6 +235,7 @@ async function fetchData(refreshPrices = false) {
     renderIncome();
     renderTransfers();
     renderRatesInfo();
+    renderTokenWarning();
     fetchHistory();
 }
 
@@ -803,13 +804,14 @@ function toggleSidebar() {
 }
 
 function switchTab(tab) {
-    ['dashboard', 'accounts', 'goals', 'income'].forEach(t => {
+    ['dashboard', 'accounts', 'goals', 'income', 'settings'].forEach(t => {
         document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
         const nav = document.getElementById(`nav-${t}`);
         nav.classList.toggle('bg-indigo-600', t === tab);
         nav.classList.toggle('text-white', t === tab);
         nav.classList.toggle('hover:bg-slate-800', t !== tab);
     });
+    if (tab === 'settings') renderSettingsInfo();
     // Telefonon a menüválasztás után zárjuk be az oldalsávot
     if (window.innerWidth < 768) {
         document.getElementById('sidebar').classList.add('-translate-x-full');
@@ -1470,10 +1472,116 @@ function setSyncStatus(msg) {
     el.classList.toggle('hidden', !msg);
 }
 
+const fmtDateHu = iso => iso ? iso.replace(/-/g, '. ') + '.' : '';
+
 function renderSettingsInfo() {
     const c = Store.config();
-    const el = document.getElementById('settings-info');
-    if (el) el.textContent = `Adatok: ${c.owner}/${c.repo} · ${c.path}`;
+    const info = document.getElementById('settings-info');
+    if (info) info.textContent = `Adatrepó: ${c.owner}/${c.repo} · fájl: ${c.path} · ág: ${c.branch}`;
+
+    const t = Store.tokenInfo();
+    const status = document.getElementById('token-status');
+    if (status) {
+        let html;
+        if (!t.hasToken) {
+            html = '<span class="text-red-600 font-semibold"><i class="fa-solid fa-circle-xmark mr-1"></i>Nincs token megadva ezen az eszközön.</span>';
+        } else if (t.daysLeft === null) {
+            html = '<span class="text-emerald-700 font-semibold"><i class="fa-solid fa-circle-check mr-1"></i>Kapcsolódva.</span> <span class="text-slate-500">A lejárat nem ismert: add meg lent, és szólok, mielőtt lejár.</span>';
+        } else if (t.daysLeft < 0) {
+            html = `<span class="text-red-600 font-semibold"><i class="fa-solid fa-circle-xmark mr-1"></i>A token lejárt (${esc(fmtDateHu(t.expires))}).</span> Cseréld le lent.`;
+        } else if (t.daysLeft <= 14) {
+            html = `<span class="text-amber-700 font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i>A token ${t.daysLeft === 0 ? 'ma' : t.daysLeft + ' nap múlva'} lejár (${esc(fmtDateHu(t.expires))}).</span> Érdemes most lecserélni.`;
+        } else {
+            html = `<span class="text-emerald-700 font-semibold"><i class="fa-solid fa-circle-check mr-1"></i>Kapcsolódva.</span> <span class="text-slate-500">Lejár: ${esc(fmtDateHu(t.expires))} (még ${t.daysLeft} nap).</span>`;
+        }
+        status.innerHTML = html;
+    }
+    const expInput = document.getElementById('token-expiry');
+    if (expInput) {
+        expInput.value = t.expires || '';
+        expInput.disabled = t.source === 'github';
+        document.getElementById('token-expiry-hint').textContent = t.source === 'github'
+            ? 'A lejárati dátumot a GitHub közölte, ezért nem kell beállítani.'
+            : 'A GitHub a token létrehozásakor mutatja a lejáratot (Expiration). Csak emlékeztetőnek kell.';
+    }
+
+    const prices = document.getElementById('prices-status');
+    if (prices) {
+        const upd = Store.pricesUpdatedAt();
+        prices.textContent = upd ? `Legutóbbi frissítés: ${upd.replace('T', ' ').slice(0, 16)}` : 'Még nem volt árfolyam-frissítés.';
+    }
+}
+
+// Figyelmeztetés minden oldalon, ha a token lejárt vagy két héten belül lejár
+function renderTokenWarning() {
+    const t = Store.tokenInfo();
+    const warn = document.getElementById('token-warning');
+    const badge = document.getElementById('nav-settings-badge');
+    const soon = t.hasToken && t.daysLeft !== null && t.daysLeft <= 14;
+    badge.classList.toggle('hidden', !soon);
+    if (!soon) {
+        warn.classList.add('hidden');
+        return;
+    }
+    const when = t.daysLeft < 0 ? 'lejárt' : t.daysLeft === 0 ? 'ma lejár' : `${t.daysLeft} nap múlva lejár`;
+    warn.innerHTML = `<i class="fa-solid fa-key mr-2"></i>A GitHub-tokened <b>${when}</b> (${esc(fmtDateHu(t.expires))}). Lejárat után az app nem tud menteni. <button onclick="switchTab('settings')" class="underline font-semibold">Csere a Beállításokban</button>`;
+    warn.classList.remove('hidden');
+}
+
+function saveTokenExpiry() {
+    try {
+        Store.setManualExpiry(document.getElementById('token-expiry').value);
+        showToast('Lejárat mentve ezen az eszközön');
+    } catch (e) {
+        showToast(e.message, 'error');
+    }
+    renderSettingsInfo();
+    renderTokenWarning();
+}
+
+async function replaceToken(e) {
+    e.preventDefault();
+    const input = document.getElementById('new-token');
+    const err = document.getElementById('new-token-error');
+    const btn = document.getElementById('new-token-submit');
+    btn.disabled = true;
+    btn.textContent = 'Ellenőrzés…';
+    err.classList.add('hidden');
+    try {
+        await Store.connect(input.value.trim(), {}, document.getElementById('new-token-expiry').value || null);
+        input.value = '';
+        document.getElementById('new-token-expiry').value = '';
+        showToast('Új token mentve és ellenőrizve');
+        await fetchRates();
+        await fetchData();
+    } catch (ex) {
+        err.textContent = ex.message + ' A régi token maradt érvényben.';
+        err.classList.remove('hidden');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Token cseréje';
+        renderSettingsInfo();
+        renderTokenWarning();
+    }
+}
+
+function openDataRepo() {
+    window.open(Store.dataUrl(), '_blank', 'noopener');
+}
+
+async function reloadFromGithub() {
+    setSyncStatus('Betöltés a GitHubról…');
+    try {
+        await Store.load();
+        await fetchRates();
+        await fetchData();
+        showToast('Adatok újratöltve');
+    } catch (e) {
+        showToast(e.message, 'error');
+    } finally {
+        setSyncStatus('');
+        renderSettingsInfo();
+    }
 }
 
 function showLogin(message = '') {
@@ -1482,6 +1590,7 @@ function showLogin(message = '') {
     document.getElementById('login-repo').value = c.repo;
     document.getElementById('login-path').value = c.path;
     document.getElementById('login-token').value = '';
+    document.getElementById('login-expiry').value = '';
     const err = document.getElementById('login-error');
     err.textContent = message;
     err.classList.toggle('hidden', !message);
@@ -1503,7 +1612,7 @@ async function submitLogin(e) {
     btn.textContent = 'Kapcsolódás…';
     err.classList.add('hidden');
     try {
-        const res = await Store.connect(tokenValue, cfg);
+        const res = await Store.connect(tokenValue, cfg, document.getElementById('login-expiry').value || null);
         document.getElementById('login-token').value = '';
         document.getElementById('loginModal').classList.add('hidden');
         showToast(res.isNew

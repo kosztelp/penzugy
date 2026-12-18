@@ -40,25 +40,13 @@
             <button onclick="switchTab('income')" id="nav-income" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-800 rounded-xl transition-colors text-left">
                 <i class="fa-solid fa-arrow-trend-up w-5"></i> Bevételek
             </button>
+            <button onclick="switchTab('settings')" id="nav-settings" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-800 rounded-xl transition-colors text-left">
+                <i class="fa-solid fa-gear w-5"></i> Beállítások
+                <span id="nav-settings-badge" class="hidden ml-auto w-2.5 h-2.5 rounded-full bg-amber-400" title="A token hamarosan lejár"></span>
+            </button>
         </nav>
-        <div class="px-4 pb-2 space-y-1 text-sm">
-            <p class="px-4 pt-4 pb-1 text-xs uppercase tracking-wide text-slate-500">Adatok</p>
-            <button onclick="openHistory()" class="w-full flex items-center gap-3 px-4 py-2 hover:bg-slate-800 rounded-xl transition-colors text-left">
-                <i class="fa-solid fa-clock-rotate-left w-5"></i> Előzmények (GitHub)
-            </button>
-            <button onclick="exportCsv()" class="w-full flex items-center gap-3 px-4 py-2 hover:bg-slate-800 rounded-xl transition-colors text-left">
-                <i class="fa-solid fa-file-csv w-5"></i> Export (Excel / CSV)
-            </button>
-            <button onclick="exportJson()" class="w-full flex items-center gap-3 px-4 py-2 hover:bg-slate-800 rounded-xl transition-colors text-left">
-                <i class="fa-solid fa-file-code w-5"></i> Export (JSON)
-            </button>
-            <button onclick="logout()" class="w-full flex items-center gap-3 px-4 py-2 hover:bg-slate-800 rounded-xl transition-colors text-left">
-                <i class="fa-solid fa-right-from-bracket w-5"></i> Kijelentkezés
-            </button>
-            <p id="settings-info" class="px-4 pt-1 text-[11px] leading-4 text-slate-500 break-all"></p>
-        </div>
         <div class="p-4 text-xs text-slate-500 text-center">
-            Pénzügyi Követő v3.0
+            Pénzügyi Követő v3.1
         </div>
     </aside>
 
@@ -95,6 +83,9 @@
         </header>
 
         <div class="p-4 md:p-8 max-w-7xl mx-auto w-full">
+
+            <!-- Token lejárat figyelmeztetés -->
+            <div id="token-warning" class="hidden mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 text-sm"></div>
 
             <!-- Árfolyam figyelmeztetés -->
             <div id="rates-warning" class="hidden mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 text-sm"></div>
@@ -234,6 +225,78 @@
                 </div>
                 <div id="goals-list" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <!-- Populated by JS -->
+                </div>
+            </div>
+
+            <!-- Settings View -->
+            <div id="view-settings" class="hidden space-y-6 max-w-3xl">
+                <div>
+                    <h2 class="text-2xl font-bold text-slate-800">Beállítások</h2>
+                    <p class="text-slate-500 mt-1">Kapcsolat a GitHubbal, token, exportok és előzmények.</p>
+                </div>
+
+                <!-- Kapcsolat és token -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-key text-indigo-500"></i> GitHub-token</h3>
+                    <div id="token-status" class="mb-5 text-sm"></div>
+
+                    <div class="mb-6">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">A token lejárata <span class="text-xs font-normal text-slate-400">(emlékeztetőhöz)</span></label>
+                        <div class="flex flex-wrap gap-2 items-center">
+                            <input type="date" id="token-expiry" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all max-w-[13rem]">
+                            <button type="button" onclick="saveTokenExpiry()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors">Mentés</button>
+                        </div>
+                        <p id="token-expiry-hint" class="text-xs text-slate-400 mt-1"></p>
+                    </div>
+
+                    <form onsubmit="replaceToken(event)" autocomplete="off" class="border-t border-slate-100 pt-5">
+                        <h4 class="font-semibold text-slate-700 mb-1">Token cseréje</h4>
+                        <p class="text-sm text-slate-500 mb-3">Ha lejárt vagy új tokent készítettél. Mentés előtt ellenőrzöm, hogy működik-e: ha nem, a régi marad.</p>
+                        <input type="password" id="new-token" required autocomplete="off" spellcheck="false" placeholder="github_pat_…" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all mb-3">
+                        <div class="flex flex-wrap gap-2 items-center mb-3">
+                            <label class="text-sm text-slate-600" for="new-token-expiry">Az új token lejárata:</label>
+                            <input type="date" id="new-token-expiry" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all max-w-[13rem]">
+                        </div>
+                        <details class="mb-4 text-sm text-slate-600">
+                            <summary class="cursor-pointer font-semibold text-indigo-600">Hogyan készítek új tokent?</summary>
+                            <ol class="list-decimal ml-5 mt-2 space-y-1">
+                                <li>GitHub → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b>. Lejárt tokent ott meg is újíthatsz (Regenerate token).</li>
+                                <li>Repository access: <b>Only select repositories</b> → a data repó.</li>
+                                <li>Permissions → Repository: <b>Contents: Read and write</b>, a kézi árfolyam-frissítéshez <b>Actions: Read and write</b>.</li>
+                                <li>Másold be ide. A többi eszközödön (pl. telefon) is cseréld le, ott is ugyanígy a Beállításokban.</li>
+                            </ol>
+                        </details>
+                        <p id="new-token-error" class="hidden mb-3 text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl p-3"></p>
+                        <button type="submit" id="new-token-submit" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-colors">Token cseréje</button>
+                    </form>
+                </div>
+
+                <!-- Adatok -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-database text-indigo-500"></i> Adatok</h3>
+                    <p id="settings-info" class="text-sm text-slate-500 mb-4 break-all"></p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <button onclick="exportCsv()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors text-left"><i class="fa-solid fa-file-csv w-5 text-emerald-600"></i> Export (Excel / CSV)</button>
+                        <button onclick="exportJson()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors text-left"><i class="fa-solid fa-file-code w-5 text-indigo-500"></i> Export (JSON, teljes mentés)</button>
+                        <button onclick="openHistory()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors text-left"><i class="fa-solid fa-clock-rotate-left w-5 text-slate-500"></i> Előzmények (GitHub)</button>
+                        <button onclick="openDataRepo()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors text-left"><i class="fa-brands fa-github w-5 text-slate-700"></i> Adatrepó megnyitása</button>
+                        <button onclick="reloadFromGithub()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors text-left"><i class="fa-solid fa-cloud-arrow-down w-5 text-sky-500"></i> Adatok újratöltése</button>
+                    </div>
+                </div>
+
+                <!-- Árfolyamok -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-chart-line text-indigo-500"></i> Árfolyamok</h3>
+                    <p id="prices-status" class="text-sm text-slate-500 mb-4"></p>
+                    <button onclick="refreshRates()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-rotate w-5 text-indigo-500"></i> Árfolyamok frissítése most</button>
+                    <p class="text-xs text-slate-400 mt-2">Automatikusan minden este lefut. A kézi indításhoz a tokennek „Actions: Read and write” jog kell.</p>
+                </div>
+
+                <!-- Kijelentkezés -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <h3 class="text-lg font-bold text-slate-700 mb-2 flex items-center gap-2"><i class="fa-solid fa-right-from-bracket text-red-500"></i> Kijelentkezés</h3>
+                    <p class="text-sm text-slate-500 mb-4">Törli a tokent erről az eszközről. Az adataid a GitHubon maradnak.</p>
+                    <button onclick="logout()" class="bg-white border border-red-200 text-red-600 hover:bg-red-50 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors">Kijelentkezés ezen az eszközön</button>
                 </div>
             </div>
 
@@ -557,6 +620,10 @@
                 <div class="mb-4">
                     <label class="block text-sm font-semibold text-slate-600 mb-2">GitHub-token</label>
                     <input type="password" id="login-token" required autocomplete="off" spellcheck="false" placeholder="github_pat_…" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                </div>
+                <div class="mb-4">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">A token lejárata <span class="text-xs font-normal text-slate-400">(opcionális, emlékeztetőhöz)</span></label>
+                    <input type="date" id="login-expiry" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
                 </div>
                 <details class="mb-4 text-sm text-slate-600">
                     <summary class="cursor-pointer font-semibold text-indigo-600">Hogyan készítek tokent?</summary>
