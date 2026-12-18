@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0f172a">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src https://api.github.com https://open.er-api.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>Pénzügyi Követő</title>
+    <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+    <link rel="apple-touch-icon" href="icons/icon-180.png">
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Pénzügyek">
+    <link rel="stylesheet" href="css/tailwind.css">
+    <link rel="stylesheet" href="vendor/fontawesome/css/all.min.css">
+    <link rel="stylesheet" href="css/style.css">
+    <script src="vendor/chart.umd.min.js" defer></script>
+    <script src="store.js" defer></script>
+    <script src="app.js" defer></script>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans flex h-screen overflow-hidden">
+    
+    <!-- Sidebar -->
+    <aside id="sidebar" class="bg-slate-900 text-slate-300 w-64 flex-shrink-0 flex flex-col transition-transform transform -translate-x-full md:translate-x-0 absolute md:relative z-40 h-full">
+        <div class="p-6 text-white text-2xl font-bold flex items-center gap-3">
+            <i class="fa-solid fa-wallet text-indigo-500"></i> Pénzügyek
+        </div>
+        <nav class="flex-1 px-4 space-y-2">
+            <button onclick="switchTab('dashboard')" id="nav-dashboard" class="w-full flex items-center gap-3 px-4 py-3 bg-indigo-600 text-white rounded-xl transition-colors text-left">
+                <i class="fa-solid fa-chart-pie w-5"></i> Áttekintés
+            </button>
+            <button onclick="switchTab('accounts')" id="nav-accounts" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-800 rounded-xl transition-colors text-left">
+                <i class="fa-solid fa-building-columns w-5"></i> Számlák és befektetések
+            </button>
+            <button onclick="switchTab('goals')" id="nav-goals" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-800 rounded-xl transition-colors text-left">
+                <i class="fa-solid fa-bullseye w-5"></i> Pénzügyi Célok
+            </button>
+            <button onclick="switchTab('income')" id="nav-income" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-800 rounded-xl transition-colors text-left">
+                <i class="fa-solid fa-arrow-trend-up w-5"></i> Bevételek
+            </button>
+        </nav>
+        <div class="px-4 pb-2 space-y-1 text-sm">
+            <p class="px-4 pt-4 pb-1 text-xs uppercase tracking-wide text-slate-500">Adatok</p>
+            <button onclick="openHistory()" class="w-full flex items-center gap-3 px-4 py-2 hover:bg-slate-800 rounded-xl transition-colors text-left">
+                <i class="fa-solid fa-clock-rotate-left w-5"></i> Előzmények (GitHub)
+            </button>
+            <button onclick="exportCsv()" class="w-full flex items-center gap-3 px-4 py-2 hover:bg-slate-800 rounded-xl transition-colors text-left">
+                <i class="fa-solid fa-file-csv w-5"></i> Export (Excel / CSV)
+            </button>
+            <button onclick="exportJson()" class="w-full flex items-center gap-3 px-4 py-2 hover:bg-slate-800 rounded-xl transition-colors text-left">
+                <i class="fa-solid fa-file-code w-5"></i> Export (JSON)
+            </button>
+            <button onclick="logout()" class="w-full flex items-center gap-3 px-4 py-2 hover:bg-slate-800 rounded-xl transition-colors text-left">
+                <i class="fa-solid fa-right-from-bracket w-5"></i> Kijelentkezés
+            </button>
+            <p id="settings-info" class="px-4 pt-1 text-[11px] leading-4 text-slate-500 break-all"></p>
+        </div>
+        <div class="p-4 text-xs text-slate-500 text-center">
+            Pénzügyi Követő v3.0
+        </div>
+    </aside>
+
+    <!-- Overlay for mobile sidebar -->
+    <div id="sidebar-overlay" onclick="toggleSidebar()" class="fixed inset-0 bg-black bg-opacity-50 z-30 hidden md:hidden"></div>
+
+    <!-- Main Content -->
+    <main class="flex-1 overflow-y-auto relative flex flex-col">
+        <!-- Topbar -->
+        <header class="bg-white p-3 md:p-4 shadow-sm flex justify-between items-center gap-2 z-10 sticky top-0">
+            <button onclick="toggleSidebar()" class="md:hidden text-slate-500 hover:text-indigo-600 text-xl p-2" title="Menü">
+                <i class="fa-solid fa-bars"></i>
+            </button>
+            <div id="rates-info" class="hidden md:block text-xs text-slate-400 ml-2"></div>
+            <span id="sync-status" class="hidden text-xs text-indigo-500 ml-1 whitespace-nowrap"><i class="fa-solid fa-rotate fa-spin"></i><span id="sync-status-text" class="hidden md:inline ml-1"></span></span>
+            <button onclick="openTransferModal()" class="ml-auto bg-indigo-600 hover:bg-indigo-700 text-white px-3 md:px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition-colors flex-shrink-0" title="Átvezetés a saját számláid között">
+                <i class="fa-solid fa-right-left md:mr-1"></i><span class="hidden md:inline"> Átvezetés</span>
+            </button>
+            <button onclick="openIncomeModal()" class="mr-2 md:mr-6 bg-emerald-500 hover:bg-emerald-600 text-white px-3 md:px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition-colors flex-shrink-0" title="Bevétel rögzítése">
+                <i class="fa-solid fa-plus md:mr-1"></i><span class="hidden md:inline"> Bevétel</span>
+            </button>
+            <div class="text-right group relative cursor-pointer flex-shrink-0">
+                <p class="text-[10px] md:text-xs font-semibold text-slate-400 uppercase tracking-wide">Teljes Vagyon</p>
+                <h2 class="text-lg md:text-2xl font-bold text-emerald-600 whitespace-nowrap" id="total-wealth">0 Ft</h2>
+                
+                <!-- Hover Tooltip -->
+                <div class="absolute invisible group-hover:visible opacity-0 group-hover:opacity-100 transition-all duration-300 bg-slate-800 text-white p-4 rounded-xl shadow-xl -bottom-2 translate-y-full right-0 w-64 z-50">
+                    <h3 class="text-sm font-semibold mb-3 text-slate-300 border-b border-slate-700 pb-2">Megoszlás</h3>
+                    <ul id="currency-breakdown" class="text-sm space-y-2">
+                        <!-- Populated by JS -->
+                    </ul>
+                </div>
+            </div>
+        </header>
+
+        <div class="p-4 md:p-8 max-w-7xl mx-auto w-full">
+
+            <!-- Árfolyam figyelmeztetés -->
+            <div id="rates-warning" class="hidden mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 text-sm"></div>
+
+            <!-- Dashboard View -->
+            <div id="view-dashboard" class="space-y-8">
+                <!-- History chart -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <div class="flex justify-between items-center mb-4">
+                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-chart-line text-indigo-500"></i> Vagyon alakulása</h3>
+                        <span id="history-change" class="text-sm font-semibold"></span>
+                    </div>
+                    <div class="relative h-64">
+                        <canvas id="history-chart"></canvas>
+                        <p id="history-empty" class="hidden absolute inset-0 flex items-center justify-center text-slate-500 text-sm text-center px-6">
+                            A grafikon naponta egy pontot rögzít a teljes vagyonodról. Néhány nap használat után itt látod majd a változást.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Info Cards -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <!-- Institutions Accordion (now on the left) -->
+                    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                        <h3 class="text-lg font-bold text-slate-700 mb-6 flex items-center gap-2"><i class="fa-solid fa-building-columns text-indigo-500"></i> Intézmények (Bank/Bróker)</h3>
+                        <div id="institution-accordion" class="space-y-3 max-h-64 overflow-y-auto pr-2">
+                            <!-- Populated by JS -->
+                        </div>
+                    </div>
+
+                    <!-- Currencies Accordion (now on the right) -->
+                    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                        <h3 class="text-lg font-bold text-slate-700 mb-6 flex items-center gap-2"><i class="fa-solid fa-coins text-indigo-500"></i> Vagyon devizánként</h3>
+                        <div id="currency-accordion" class="space-y-3 max-h-64 overflow-y-auto pr-2">
+                            <!-- Populated by JS -->
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Accounts View -->
+            <div id="view-accounts" class="hidden space-y-8">
+                <!-- Accounts Table -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <div class="flex flex-wrap gap-3 justify-between items-center mb-6">
+                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-list text-indigo-500"></i> Számlák és befektetések</h3>
+                        <div class="flex gap-2"><button onclick="openTransferModal()" class="bg-white border border-indigo-200 text-indigo-600 hover:bg-indigo-50 px-5 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-right-left mr-2"></i> Átvezetés</button>
+                        <button onclick="openAccountModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors shadow-sm"><i class="fa-solid fa-plus mr-2"></i> Új alszámla</button>
+                        <button onclick="createInstitution()" class="bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 px-5 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-building-columns mr-2"></i> Új intézmény</button></div>
+                    </div>
+                    
+                    <!-- Filters & Sort -->
+                    <div class="flex flex-col md:flex-row gap-4 mb-6 bg-slate-50 p-4 rounded-xl border border-slate-100">
+                        <div class="flex-1">
+                            <input type="text" id="filter-text" placeholder="Keresés (bank, alszámla, ticker)..." class="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" oninput="renderAccounts()">
+                        </div>
+                        <div class="w-full md:w-auto">
+                            <select id="filter-type" class="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" onchange="renderAccounts()">
+                                <option value="all">Minden típus</option>
+                                <option value="Bank">Bank</option>
+                                <option value="Bróker">Bróker</option>
+                                <option value="Állampapír">Állampapír</option>
+                                <option value="Készpénz">Készpénz</option>
+                            </select>
+                        </div>
+                        <div class="w-full md:w-auto">
+                            <select id="filter-currency" class="currency-select w-full bg-white border border-slate-200 rounded-lg p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" onchange="renderAccounts()">
+                                <option value="all">Minden deviza</option>
+                                <option value="HUF">HUF</option>
+                                <option value="EUR">EUR</option>
+                                <option value="USD">USD</option>
+                            </select>
+                        </div>
+                        <div class="w-full md:w-auto">
+                            <select id="filter-tag" class="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" onchange="renderAccounts()">
+                                <option value="all">Minden címke</option>
+                                <option value="befektetes">Csak Befektetés</option>
+                                <option value="persely">Csak Persely</option>
+                                <option value="none">Címke nélküli (Folyópénz)</option>
+                            </select>
+                        </div>
+                        <div class="w-full md:w-auto">
+                            <select id="sort-by" class="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" onchange="renderAccounts()">
+                                <option value="value-desc">Érték alapján (Csökkenő)</option>
+                                <option value="value-asc">Érték alapján (Növekvő)</option>
+                                <option value="name-asc">Név alapján (A-Z)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="text-slate-400 text-sm uppercase tracking-wide border-b border-slate-100">
+                                    <th class="py-4 px-3 font-semibold">Intézmény › alszámla</th>
+                                    <th class="py-4 px-3 font-semibold">Típus</th>
+                                    <th class="py-4 px-3 font-semibold text-right">Egyenleg</th>
+                                    <th class="py-4 px-3 font-semibold text-center w-32">Művelet</th>
+                                </tr>
+                            </thead>
+                            <tbody id="accounts-list">
+                                <!-- Populated by JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Transfers history -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-right-left text-indigo-500"></i> Mozgások a számláim között</h3>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="text-slate-400 text-sm uppercase tracking-wide border-b border-slate-100">
+                                    <th class="py-3 px-3 font-semibold">Dátum</th>
+                                    <th class="py-3 px-3 font-semibold">Honnan</th>
+                                    <th class="py-3 px-3 font-semibold">Hová</th>
+                                    <th class="py-3 px-3 font-semibold">Megjegyzés</th>
+                                    <th class="py-3 px-3 w-12"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="transfers-list"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Goals View -->
+            <div id="view-goals" class="hidden space-y-6">
+                <div class="flex justify-between items-center mb-4">
+                    <div>
+                        <h2 class="text-2xl font-bold text-slate-800">Pénzügyi Célok</h2>
+                        <p class="text-slate-500 mt-1">Kövesd nyomon, hol tartasz a megvalósításukban.</p>
+                    </div>
+                    <button onclick="openGoalModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors shadow-sm"><i class="fa-solid fa-plus mr-2"></i> Új cél</button>
+                </div>
+                <div id="goals-list" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <!-- Populated by JS -->
+                </div>
+            </div>
+
+            <!-- Income View -->
+            <div id="view-income" class="hidden space-y-6">
+                <div class="flex justify-between items-center mb-4">
+                    <div>
+                        <h2 class="text-2xl font-bold text-slate-800">Bevételek</h2>
+                        <p class="text-slate-500 mt-1">A rögzített bevételek automatikusan hozzáadódnak a kiválasztott számla egyenlegéhez.</p>
+                    </div>
+                    <button onclick="openIncomeModal()" class="bg-emerald-500 hover:bg-emerald-600 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors shadow-sm"><i class="fa-solid fa-plus mr-2"></i> Új bevétel</button>
+                </div>
+                <div id="income-summary" class="grid grid-cols-1 md:grid-cols-3 gap-6"></div>
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-calendar text-indigo-500"></i> Havi bontás</h3>
+                    <div id="income-months" class="text-sm"></div>
+                </div>
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-list text-indigo-500"></i> Összes bevétel</h3>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="text-slate-400 text-sm uppercase tracking-wide border-b border-slate-100">
+                                    <th class="py-3 px-3 font-semibold">Dátum</th>
+                                    <th class="py-3 px-3 font-semibold">Kategória</th>
+                                    <th class="py-3 px-3 font-semibold">Számla</th>
+                                    <th class="py-3 px-3 font-semibold">Megjegyzés</th>
+                                    <th class="py-3 px-3 font-semibold text-right">Összeg</th>
+                                    <th class="py-3 px-3 w-12"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="income-list"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- Modals -->
+    <!-- Add/Edit Account Modal -->
+    <div id="accountModal" class="fixed inset-0 bg-slate-900 bg-opacity-40 backdrop-blur-sm hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-2xl transform transition-all max-h-[95vh] overflow-y-auto">
+            <h3 class="text-2xl font-bold text-slate-800 mb-6" id="account-modal-title">Új Számla</h3>
+            <form id="account-form" onsubmit="saveAccount(event)">
+                <input type="hidden" id="acc-id">
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Intézmény <span class="text-xs font-normal text-slate-400">(bank, bróker, otthon…)</span></label>
+                    <select id="acc-institution" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="checkNewInstitution()"></select>
+                    <input type="text" id="acc-institution-new" maxlength="60" list="institution-suggestions" placeholder="Új intézmény neve, pl. Erste" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all mt-2 hidden">
+                    <datalist id="institution-suggestions">
+                        <option value="OTP"><option value="K&amp;H"><option value="Erste"><option value="MBH"><option value="Gránit"><option value="Raiffeisen">
+                        <option value="Revolut"><option value="Wise"><option value="Trading 212"><option value="Interactive Brokers">
+                        <option value="Magyar Államkincstár"><option value="Készpénz (otthon)">
+                    </datalist>
+                    <datalist id="sub-name-suggestions">
+                        <option value="Számla"><option value="Megtakarítás"><option value="Széf"><option value="Befektetés"><option value="Lekötés"><option value="Pénztárca">
+                    </datalist>
+                </div>
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Típus</label>
+                    <select id="acc-type" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateNameOptions()">
+                        <option value="Bank">Bank</option>
+                        <option value="Bróker">Bróker</option>
+                        <option value="Állampapír">Állampapír</option>
+                        <option value="Készpénz">Készpénz</option>
+                    </select>
+                </div>
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Érték követése</label>
+                    <select id="acc-kind" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateKindFields()">
+                        <option value="manual">Kézi egyenleg (én írom be)</option>
+                        <option value="stock">Részvény / ETF (ticker × darabszám, automatikus)</option>
+                        <option value="bond">Fix kamatozású (állampapír, lekötés; automatikus)</option>
+                    </select>
+                </div>
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Alszámla neve <span class="text-xs font-normal text-slate-400">(hol tárolódik)</span></label>
+                    <input type="text" id="acc-description" required maxlength="100" list="sub-name-suggestions" placeholder="Pl. Számla, Széf, Megtakarítás, ETF" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    
+                    <div class="flex gap-4 mt-3">
+                        <label class="flex items-center cursor-pointer">
+                            <input type="checkbox" id="acc-is-persely" class="w-4 h-4 text-pink-600 bg-slate-100 border-slate-300 rounded focus:ring-pink-500 focus:ring-2">
+                            <span class="ml-2 text-sm text-slate-600 font-medium">Persely</span>
+                        </label>
+                        <label class="flex items-center cursor-pointer">
+                            <input type="checkbox" id="acc-is-befektetes" class="w-4 h-4 text-amber-600 bg-slate-100 border-slate-300 rounded focus:ring-amber-500 focus:ring-2">
+                            <span class="ml-2 text-sm text-slate-600 font-medium">Befektetés</span>
+                        </label>
+                    </div>
+                </div>
+                <!-- Részvény / ETF mezők -->
+                <div id="stock-fields" class="hidden mb-5 p-4 bg-indigo-50/50 border border-indigo-100 rounded-xl">
+                    <div class="flex gap-3 mb-3">
+                        <div class="w-2/3">
+                            <label class="block text-sm font-semibold text-slate-600 mb-2">Ticker <span class="text-xs font-normal text-slate-400">(Yahoo Finance szerint)</span></label>
+                            <input type="text" id="acc-ticker" placeholder="pl. VWCE.DE" maxlength="20" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all uppercase" onchange="checkTicker()">
+                        </div>
+                        <div class="w-1/3">
+                            <label class="block text-sm font-semibold text-slate-600 mb-2">Darab</label>
+                            <input type="number" step="any" min="0" id="acc-quantity" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" oninput="updateStockPreview()">
+                        </div>
+                    </div>
+                    <button type="button" onclick="checkTicker()" class="text-sm text-indigo-600 font-semibold hover:underline"><i class="fa-solid fa-magnifying-glass mr-1"></i> Árfolyam ellenőrzése</button>
+                    <p id="ticker-result" class="text-sm mt-2 text-slate-600"></p>
+                    <details class="mt-3 text-sm">
+                        <summary class="cursor-pointer text-slate-500">Ha nem található automatikusan: kézi árfolyam</summary>
+                        <input type="number" step="any" min="0" id="acc-manual-price" placeholder="Egy darab ára" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all mt-2">
+                        <p class="text-xs text-slate-400 mt-1">A devizát lent add meg. Ha később sikerül lekérni az árfolyamot, felülírja.</p>
+                    </details>
+                    <p class="text-xs text-slate-400 mt-3">Tipp: a ticker a finance.yahoo.com keresőjében található (pl. német tőzsde: .DE, Budapest: .BD, London: .L). Arany/ezüst: GC=F / SI=F (USD/uncia).</p>
+                </div>
+
+                <!-- Kötvény mezők -->
+                <div id="bond-fields" class="hidden mb-5 p-4 bg-amber-50/50 border border-amber-100 rounded-xl">
+                    <div class="mb-3">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Befektetett tőke (névérték)</label>
+                        <input type="number" step="0.01" min="0" id="acc-principal" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" oninput="updateBondPreview()">
+                    </div>
+                    <div class="flex gap-3 mb-3">
+                        <div class="w-1/2">
+                            <label class="block text-sm font-semibold text-slate-600 mb-2">Vásárlás napja</label>
+                            <input type="date" id="acc-start-date" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateBondPreview()">
+                        </div>
+                        <div class="w-1/2">
+                            <label class="block text-sm font-semibold text-slate-600 mb-2">Lejárat</label>
+                            <input type="date" id="acc-maturity-date" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateBondPreview()">
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Éves kamat (%)</label>
+                        <input type="text" id="acc-rates" placeholder="pl. 6,5  vagy évenként: 4,5; 5; 5,5" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" oninput="updateBondPreview()">
+                        <p class="text-xs text-slate-400 mt-1">Ha évenként változik, pontosvesszővel sorold fel (1. év; 2. év; …). Az utolsó érték érvényes a további évekre.</p>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Kamatfizetés</label>
+                        <select id="acc-interest-mode" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateBondPreview()">
+                            <option value="payout">Évente kifizetik (a számládra érkezik)</option>
+                            <option value="capitalize">Tőkésítődik, lejáratkor fizetik</option>
+                        </select>
+                    </div>
+                    <p id="bond-preview" class="text-sm mt-3 text-slate-600"></p>
+                </div>
+
+                <div class="mb-8 flex gap-4">
+                    <div class="w-2/3" id="acc-balance-wrap">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Egyenleg</label>
+                        <input type="number" step="0.01" id="acc-balance" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    </div>
+                    <div class="w-1/3">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2" id="acc-currency-label">Deviza</label>
+                        <select id="acc-currency" class="currency-select w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                            <option value="HUF">HUF</option>
+                            <option value="EUR">EUR</option>
+                            <option value="USD">USD</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-slate-100">
+                    <button type="button" onclick="closeAccountModal()" class="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors">Mégsem</button>
+                    <button type="submit" class="px-5 py-2.5 bg-indigo-600 text-white font-medium rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">Mentés</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Add/Edit Goal Modal -->
+    <div id="goalModal" class="fixed inset-0 bg-slate-900 bg-opacity-40 backdrop-blur-sm hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-2xl">
+            <h3 class="text-2xl font-bold text-slate-800 mb-6" id="goal-modal-title">Új Cél</h3>
+            <form id="goal-form" onsubmit="saveGoal(event)">
+                <input type="hidden" id="goal-id">
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Cél neve</label>
+                    <input type="text" id="goal-name" required maxlength="100" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                </div>
+                <div class="mb-5 flex gap-4">
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Cél összeg</label>
+                        <input type="number" step="0.01" min="0.01" id="goal-target" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    </div>
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Jelenlegi összeg</label>
+                        <input type="number" step="0.01" id="goal-current" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" value="0">
+                        <label class="flex items-center mt-2 cursor-pointer">
+                            <input type="checkbox" id="goal-track-wealth" class="w-4 h-4 text-indigo-600 bg-slate-100 border-slate-300 rounded focus:ring-indigo-500 focus:ring-2" onchange="toggleGoalCurrentInput()">
+                            <span class="ml-2 text-xs text-slate-600 font-medium">Kövessük a Teljes Vagyont</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Deviza</label>
+                    <select id="goal-currency" class="currency-select w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                        <option value="HUF">HUF</option>
+                        <option value="EUR">EUR</option>
+                        <option value="USD">USD</option>
+                    </select>
+                </div>
+                <div class="mb-8 flex gap-4">
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Határidő (Év)</label>
+                        <input type="number" id="goal-year" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" min="2000" max="2100">
+                    </div>
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Hónap</label>
+                        <input type="number" id="goal-month" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" min="1" max="12">
+                    </div>
+                </div>
+                <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-slate-100">
+                    <button type="button" onclick="toggleModal('goalModal')" class="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors">Mégsem</button>
+                    <button type="submit" class="px-5 py-2.5 bg-indigo-600 text-white font-medium rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">Mentés</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Transfer Modal -->
+    <div id="transferModal" class="fixed inset-0 bg-slate-900 bg-opacity-40 backdrop-blur-sm hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-2xl max-h-[95vh] overflow-y-auto">
+            <h3 class="text-2xl font-bold text-slate-800 mb-6"><i class="fa-solid fa-right-left text-indigo-500 mr-2"></i>Átvezetés</h3>
+            <form id="transfer-form" onsubmit="saveTransfer(event)">
+                <div class="mb-3">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Honnan</label>
+                    <select id="tr-from" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateTransferFields()"></select>
+                    <p id="tr-from-info" class="text-xs text-slate-400 mt-1"></p>
+                </div>
+                <div class="flex justify-center -my-1">
+                    <button type="button" onclick="swapTransfer()" class="text-slate-400 hover:text-indigo-600 p-1" title="Irány megfordítása"><i class="fa-solid fa-arrow-down-up-across-line"></i></button>
+                </div>
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Hová</label>
+                    <select id="tr-to" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateTransferFields()"></select>
+                    <p id="tr-to-info" class="text-xs text-slate-400 mt-1"></p>
+                </div>
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2" id="tr-amount-label">Összeg</label>
+                    <div class="flex gap-3 items-center">
+                        <input type="number" step="0.01" min="0.01" id="tr-amount" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all text-lg font-semibold" oninput="updateTransferFields(true)">
+                        <span id="tr-from-currency" class="text-slate-500 font-semibold w-12">HUF</span>
+                    </div>
+                </div>
+                <div id="tr-from-qty-wrap" class="mb-5 hidden">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Eladott darab</label>
+                    <input type="number" step="any" min="0" id="tr-from-qty" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                </div>
+                <div id="tr-to-amount-wrap" class="mb-5 hidden">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Jóváírt összeg <span class="text-xs font-normal text-slate-400">(a mai árfolyammal kitöltve, írd át a ténylegesre)</span></label>
+                    <div class="flex gap-3 items-center">
+                        <input type="number" step="0.01" min="0.01" id="tr-to-amount" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                        <span id="tr-to-currency" class="text-slate-500 font-semibold w-12"></span>
+                    </div>
+                </div>
+                <div id="tr-to-qty-wrap" class="mb-5 hidden">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Vásárolt darab</label>
+                    <input type="number" step="any" min="0" id="tr-to-qty" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    <p id="tr-to-qty-hint" class="text-xs text-slate-400 mt-1"></p>
+                </div>
+                <div class="mb-5 flex gap-4">
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Dátum</label>
+                        <input type="date" id="tr-date" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    </div>
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Megjegyzés</label>
+                        <input type="text" id="tr-note" maxlength="200" placeholder="Opcionális" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    </div>
+                </div>
+                <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-slate-100">
+                    <button type="button" onclick="toggleModal('transferModal')" class="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors">Mégsem</button>
+                    <button type="submit" class="px-5 py-2.5 bg-indigo-600 text-white font-medium rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">Átvezetés</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Income Modal -->
+    <div id="incomeModal" class="fixed inset-0 bg-slate-900 bg-opacity-40 backdrop-blur-sm hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-2xl">
+            <h3 class="text-2xl font-bold text-slate-800 mb-6">Új bevétel</h3>
+            <form id="income-form" onsubmit="saveIncome(event)">
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Összeg</label>
+                    <div class="flex gap-3 items-center">
+                        <input type="number" step="0.01" min="0.01" id="income-amount" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all text-lg font-semibold">
+                        <span id="income-currency" class="text-slate-500 font-semibold w-12">HUF</span>
+                    </div>
+                </div>
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Melyik számlára érkezett?</label>
+                    <select id="income-account" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateIncomeCurrency()"></select>
+                </div>
+                <div class="mb-5 flex gap-4">
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Kategória</label>
+                        <select id="income-category" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"></select>
+                    </div>
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Dátum</label>
+                        <input type="date" id="income-date" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    </div>
+                </div>
+                <div class="mb-8">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Megjegyzés <span class="text-xs font-normal text-slate-400">(Opcionális)</span></label>
+                    <input type="text" id="income-note" maxlength="200" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                </div>
+                <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-slate-100">
+                    <button type="button" onclick="toggleModal('incomeModal')" class="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors">Mégsem</button>
+                    <button type="submit" class="px-5 py-2.5 bg-emerald-500 text-white font-medium rounded-xl hover:bg-emerald-600 transition-colors shadow-sm">Hozzáadás</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Login Modal -->
+    <div id="loginModal" class="fixed inset-0 bg-slate-900 hidden flex items-center justify-center z-[70] p-4 overflow-y-auto">
+        <div class="bg-white rounded-2xl p-6 md:p-8 w-full max-w-md shadow-2xl my-auto">
+            <h3 class="text-2xl font-bold text-slate-800 mb-2"><i class="fa-solid fa-wallet text-indigo-500 mr-2"></i>Belépés</h3>
+            <p class="text-sm text-slate-500 mb-5">Az adataid a privát GitHub-repódban vannak. Az eléréshez egy GitHub-token kell, amit csak ez a böngésző tárol.</p>
+            <form onsubmit="submitLogin(event)" autocomplete="off">
+                <div class="mb-4">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">GitHub-token</label>
+                    <input type="password" id="login-token" required autocomplete="off" spellcheck="false" placeholder="github_pat_…" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                </div>
+                <details class="mb-4 text-sm text-slate-600">
+                    <summary class="cursor-pointer font-semibold text-indigo-600">Hogyan készítek tokent?</summary>
+                    <ol class="list-decimal ml-5 mt-2 space-y-1">
+                        <li>GitHub → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token.</li>
+                        <li>Lejárat: pl. 1 év. Repository access: <b>Only select repositories</b> → csak a <b>data</b> repó.</li>
+                        <li>Permissions → Repository: <b>Contents: Read and write</b>. Ha az árfolyamot kézzel is frissítenéd: <b>Actions: Read and write</b>.</li>
+                        <li>Másold be ide a tokent. Telefonon és gépen külön-külön egyszer kell megadni.</li>
+                    </ol>
+                </details>
+                <details class="mb-4 text-sm text-slate-600">
+                    <summary class="cursor-pointer text-slate-500">Haladó: repó és fájl</summary>
+                    <div class="flex gap-2 mt-2">
+                        <input type="text" id="login-owner" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" placeholder="felhasználó">
+                        <input type="text" id="login-repo" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" placeholder="repó">
+                    </div>
+                    <input type="text" id="login-path" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all mt-2" placeholder="financedata.json">
+                </details>
+                <p id="login-error" class="hidden mb-4 text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl p-3"></p>
+                <button type="submit" id="login-submit" class="w-full px-5 py-3 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">Belépés</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Toast értesítések -->
+    <div id="toast-container" class="fixed bottom-6 right-6 z-[60] space-y-2"></div>
+
+</body>
+</html>

@@ -1,0 +1,15 @@
+# Személyes adat SOHA nem kerülhet ebbe a (nyilvános) repóba
+financedata*.json
+prices.json
+history.json
+*.db
+*.sqlite
+data/
+backups/
+penzugyek-*.json
+szamlak-*.csv
+
+# Fejlesztési segédfájlok
+node_modules/
+.DS_Store
+Thumbs.db

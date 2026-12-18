@@ -1,0 +1,824 @@
+// Adattárolás a privát GitHub repóban (financedata.json) + a korábbi Python-szerver logikája.
+// Az app.js a megszokott '/api/...' hívásokat küldi; ezeket itt, a böngészőben szolgáljuk ki.
+// Semmilyen adat vagy jelszó nem kerül ebbe a (nyilvános) kódba: a token csak a böngészőben tárolódik.
+'use strict';
+
+const Store = (() => {
+    const DEFAULTS = { owner: 'kosztelp', repo: 'data', path: 'financedata.json', branch: 'main' };
+    const PRICES_PATH = 'prices.json';
+    const HISTORY_PATH = 'history.json';
+    const WORKFLOW_FILE = 'arfolyam.yml';
+    const ACCOUNT_TYPES = ['Bank', 'Bróker', 'Állampapír', 'Készpénz'];
+    const ACCOUNT_KINDS = ['manual', 'stock', 'bond'];
+    const CURRENCIES = ['HUF', 'EUR', 'USD', 'GBP', 'CHF'];
+    const INCOME_CATEGORIES = ['Fizetés', 'Eladás', 'Kamat / osztalék', 'Ajándék', 'Visszatérítés', 'Egyéb'];
+    const TICKER_RE = /^[A-Z0-9.\-=^]{1,20}$/;
+    const STALE_RATES_MS = 2 * 24 * 3600 * 1000;
+
+    const EMPTY_DATA = () => ({
+        version: 1, seq: {}, institutions: [], accounts: [], goals: [], income: [], transfers: []
+    });
+
+    let data = null;       // financedata.json tartalma
+    let sha = null;        // a GitHubon lévő változat azonosítója (ütközésfigyeléshez)
+    let prices = { rates: {}, quotes: {}, errors: {}, updated_at: null };
+    let history = [];
+    let liveRates = null;  // ha a háttérfeladat árfolyama régi, közvetlen lekérés (ha a böngésző engedi)
+    let loadedAt = 0;
+
+    // ------------------------------------------------------------ Beállítások
+    function storageGet(key) {
+        try { return localStorage.getItem(key); } catch (e) { return null; }
+    }
+    function storageSet(key, value) {
+        try {
+            if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value);
+            return true;
+        } catch (e) { return false; }
+    }
+    function config() {
+        let c = {};
+        try { c = JSON.parse(storageGet('pk_cfg') || '{}') || {}; } catch (e) { c = {}; }
+        return { ...DEFAULTS, ...c };
+    }
+    function setConfig(c) {
+        storageSet('pk_cfg', JSON.stringify({ owner: c.owner, repo: c.repo, path: c.path, branch: c.branch }));
+    }
+    const token = () => storageGet('pk_token');
+    const hasToken = () => !!token();
+
+    // ------------------------------------------------------------ Hibák
+    class ApiError extends Error {
+        constructor(message, status = 400, extra = {}) {
+            super(message);
+            this.status = status;
+            Object.assign(this, extra);
+        }
+    }
+    const fail = (msg, status = 400) => { throw new ApiError(msg, status); };
+
+    // ------------------------------------------------------------ GitHub API
+    async function gh(method, url, body) {
+        const t = token();
+        if (!t) throw new ApiError('Nincs megadva GitHub-token', 401, { auth: true });
+        let res;
+        try {
+            res = await fetch('https://api.github.com' + url, {
+                method,
+                cache: 'no-store',
+                headers: {
+                    Authorization: `Bearer ${t}`,
+                    Accept: 'application/vnd.github+json',
+                    'X-GitHub-Api-Version': '2022-11-28',
+                    ...(body ? { 'Content-Type': 'application/json' } : {})
+                },
+                body: body ? JSON.stringify(body) : undefined
+            });
+        } catch (e) {
+            throw new ApiError('A GitHub nem érhető el. Van internetkapcsolat?', 0);
+        }
+        if (res.status === 401) {
+            throw new ApiError('A GitHub-token érvénytelen vagy lejárt. Adj meg újat.', 401, { auth: true });
+        }
+        return res;
+    }
+
+    function b64encode(str) {
+        const bytes = new TextEncoder().encode(str);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        return btoa(bin);
+    }
+    function b64decode(b64) {
+        const bin = atob(b64.replace(/\s/g, ''));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new TextDecoder().decode(bytes);
+    }
+    const repoUrl = (c = config()) => `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}`;
+    const contentsUrl = (path, c = config()) =>
+        `${repoUrl(c)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+
+    // Visszatér: {json, sha} vagy null, ha a fájl nem létezik
+    async function readFile(path) {
+        const c = config();
+        const res = await gh('GET', `${contentsUrl(path, c)}?ref=${encodeURIComponent(c.branch)}`);
+        if (res.status === 404) return null;
+        if (res.status === 403) fail('A tokennek nincs olvasási joga a data repóhoz (Contents: Read).', 403);
+        if (!res.ok) fail(`GitHub hiba (${res.status}) a(z) ${path} olvasásakor`, res.status);
+        const body = await res.json();
+        let text;
+        if (body.content) {
+            text = b64decode(body.content);
+        } else if (body.download_url || body.git_url) {
+            // 1 MB fölötti fájlnál a tartalom nem jön a válaszban
+            const raw = await gh('GET', `${repoUrl(c)}/git/blobs/${body.sha}`);
+            text = b64decode((await raw.json()).content);
+        } else {
+            text = '';
+        }
+        try {
+            return { json: text.trim() ? JSON.parse(text) : null, sha: body.sha };
+        } catch (e) {
+            fail(`A(z) ${path} nem érvényes JSON. Nézd meg a data repóban.`, 500);
+        }
+    }
+
+    async function writeFile(path, obj, prevSha, message) {
+        const c = config();
+        const res = await gh('PUT', contentsUrl(path, c), {
+            message,
+            content: b64encode(JSON.stringify(obj, null, 2) + '\n'),
+            branch: c.branch,
+            ...(prevSha ? { sha: prevSha } : {})
+        });
+        if (res.status === 409 || res.status === 422) {
+            throw new ApiError('Ütközés', 409, { conflict: true });
+        }
+        if (res.status === 403 || res.status === 404) {
+            fail('A tokennek nincs írási joga a data repóhoz (Contents: Read and write).', 403);
+        }
+        if (!res.ok) fail(`GitHub hiba (${res.status}) mentéskor`, res.status);
+        return (await res.json()).content.sha;
+    }
+
+    // ------------------------------------------------------------ Betöltés
+    async function loadData() {
+        const f = await readFile(config().path);
+        if (f && f.json) {
+            data = { ...EMPTY_DATA(), ...f.json };
+            sha = f.sha;
+        } else if (f) {
+            data = EMPTY_DATA();
+            sha = f.sha;
+        } else {
+            // A fájl még nincs meg: ellenőrizzük, hogy a repó elérhető-e
+            const r = await gh('GET', repoUrl());
+            if (r.status === 404 || r.status === 403) {
+                fail('A data repó nem érhető el ezzel a tokennel. Ellenőrizd a repó nevét és a token jogosultságait.', 404);
+            }
+            data = EMPTY_DATA();
+            sha = null; // az első mentés létrehozza
+        }
+    }
+
+    async function loadSide() {
+        const [p, h] = await Promise.all([
+            readFile(PRICES_PATH).catch(() => null),
+            readFile(HISTORY_PATH).catch(() => null)
+        ]);
+        prices = { rates: {}, quotes: {}, errors: {}, updated_at: null, ...(p && p.json ? p.json : {}) };
+        history = h && Array.isArray(h.json) ? h.json : [];
+    }
+
+    async function fetchLiveRates() {
+        const age = prices.updated_at ? Date.now() - new Date(prices.updated_at).getTime() : Infinity;
+        if (Object.keys(prices.rates || {}).length && age < STALE_RATES_MS) return;
+        try {
+            const res = await fetch('https://open.er-api.com/v6/latest/HUF', { cache: 'no-store' });
+            const j = await res.json();
+            if (j && j.rates && Object.keys(j.rates).length) {
+                liveRates = { rates: j.rates, updated_at: new Date().toISOString().slice(0, 16) };
+            }
+        } catch (e) { /* a böngésző nem engedte, vagy nincs net: marad a mentett árfolyam */ }
+    }
+
+    async function load() {
+        await loadData();
+        await loadSide();
+        await fetchLiveRates();
+        loadedAt = Date.now();
+    }
+
+    async function reloadPrices() {
+        await loadSide();
+        loadedAt = Date.now();
+        return prices.updated_at;
+    }
+
+    // Módosítás: a függvényt a friss adat másolatán futtatjuk, majd elmentjük.
+    // Ha közben máshol (pl. telefonon) mentettek, újratöltjük és még egyszer lefuttatjuk.
+    async function mutate(fn, message) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const draft = structuredClone(data);
+            const result = fn(draft);
+            try {
+                sha = await writeFile(config().path, draft, sha, message);
+                data = draft;
+                return result;
+            } catch (e) {
+                if (e.conflict && attempt < 2) {
+                    await loadData();
+                    continue;
+                }
+                if (e.conflict) fail('Közben máshol is módosultak az adatok. Frissítsd az oldalt, és próbáld újra.', 409);
+                throw e;
+            }
+        }
+    }
+
+    function nextId(d, coll) {
+        d.seq = d.seq || {};
+        const maxExisting = (d[coll] || []).reduce((m, x) => Math.max(m, x.id || 0), 0);
+        d.seq[coll] = Math.max(d.seq[coll] || 0, maxExisting) + 1;
+        return d.seq[coll];
+    }
+
+    // ------------------------------------------------------------ Ellenőrzők
+    function num(body, key, label, required = true, minimum = null) {
+        const val = body[key];
+        if (val === undefined || val === null || String(val).trim() === '') {
+            if (required) fail(`Hiányzik: ${label}`);
+            return null;
+        }
+        const n = Number(String(val).trim().replace(',', '.'));
+        if (!Number.isFinite(n)) fail(`Érvénytelen szám: ${label}`);
+        if (minimum !== null && n < minimum) fail(`${label} nem lehet kisebb, mint ${minimum}`);
+        return n;
+    }
+    function int(body, key, label, lo, hi) {
+        const n = num(body, key, label);
+        if (!Number.isInteger(n) || n < lo || n > hi) fail(`${label} ${lo} és ${hi} közötti egész szám legyen`);
+        return n;
+    }
+    function text(body, key, label, required = true, maxLen = 100) {
+        const val = String(body[key] ?? '').trim();
+        if (required && !val) fail(`Hiányzik: ${label}`);
+        if (val.length > maxLen) fail(`${label} legfeljebb ${maxLen} karakter lehet`);
+        return val;
+    }
+    function dateField(body, key, label, required = true) {
+        const val = String(body[key] ?? '').trim();
+        if (!val) {
+            if (required) fail(`Hiányzik: ${label}`);
+            return null;
+        }
+        const d = new Date(val + 'T00:00:00Z');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(val) || isNaN(d) || d.toISOString().slice(0, 10) !== val) {
+            fail(`Érvénytelen dátum: ${label}`);
+        }
+        return val;
+    }
+    function currency(body) {
+        if (!CURRENCIES.includes(body.currency)) fail('Ismeretlen deviza');
+        return body.currency;
+    }
+    function currencyAny(body) {
+        const c = String(body.currency || '').trim().toUpperCase();
+        if (!/^[A-Z]{3}$/.test(c)) fail('Érvénytelen deviza');
+        return c;
+    }
+    const flag = v => (v && v !== '0' ? 1 : 0);
+
+    // ------------------------------------------------------------ Kötvény
+    function parseRates(textValue) {
+        const parts = String(textValue || '').trim().split(/[;\s/]+/).filter(Boolean);
+        if (!parts.length) throw new Error('Adj meg legalább egy kamatlábat');
+        return parts.map(p => {
+            const r = Number(p.replace(',', '.'));
+            if (!Number.isFinite(r)) throw new Error('Érvénytelen kamatláb');
+            if (r < 0 || r > 100) throw new Error('A kamatláb 0 és 100% között legyen');
+            return r;
+        });
+    }
+    const D = iso => new Date(iso + 'T00:00:00Z');
+    const isoOf = d => d.toISOString().slice(0, 10);
+    function addYears(d, n) {
+        const r = new Date(Date.UTC(d.getUTCFullYear() + n, d.getUTCMonth(), d.getUTCDate()));
+        if (r.getUTCMonth() !== d.getUTCMonth()) return new Date(Date.UTC(d.getUTCFullYear() + n, d.getUTCMonth(), 28));
+        return r;
+    }
+    function todayIso() {
+        const d = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
+
+    // Kötvény aktuális értéke (napi arányos kamat, tényleges nap / 365).
+    // payout: évente kifizetett kamat; capitalize: évente tőkésítődik, lejáratkor fizetik.
+    function bondInfo(principal, startIso, rates, mode = 'payout', maturityIso = null, today = todayIso()) {
+        const start = D(startIso), t = D(today), maturity = maturityIso ? D(maturityIso) : null;
+        const end = maturity && maturity < t ? maturity : t;
+        const matured = !!(maturity && t >= maturity);
+        if (end <= start) {
+            return { value: principal, accrued: 0, next_coupon: isoOf(addYears(start, 1)), matured: false, current_rate: rates[0] };
+        }
+        let value = principal, year = 0, periodStart = start;
+        for (;;) {
+            const rate = rates[Math.min(year, rates.length - 1)];
+            const periodEnd = addYears(start, year + 1);
+            if (periodEnd > end) {
+                const base = mode === 'capitalize' ? value : principal;
+                const days = Math.round((end - periodStart) / 86400000);
+                const accrued = base * rate / 100 * days / 365;
+                return {
+                    value: value + accrued,
+                    accrued: accrued + (mode === 'capitalize' ? value - principal : 0),
+                    next_coupon: matured ? null : isoOf(periodEnd),
+                    matured,
+                    current_rate: rate
+                };
+            }
+            if (mode === 'capitalize') value *= 1 + rate / 100;
+            periodStart = periodEnd;
+            year++;
+        }
+    }
+    const bondOf = a => bondInfo(a.principal, a.start_date, parseRates(a.rates_text), a.interest_mode || 'payout', a.maturity_date);
+
+    // ------------------------------------------------------------ Árfolyamok
+    function currentRates() {
+        const saved = prices.rates || {};
+        const age = prices.updated_at ? Date.now() - new Date(prices.updated_at).getTime() : Infinity;
+        if (Object.keys(saved).length && age < STALE_RATES_MS) {
+            return { rates: saved, updated_at: prices.updated_at, source: 'live' };
+        }
+        if (liveRates) return { rates: liveRates.rates, updated_at: liveRates.updated_at, source: 'live' };
+        if (Object.keys(saved).length) return { rates: saved, updated_at: prices.updated_at, source: 'stale' };
+        return { rates: {}, updated_at: null, source: 'none' };
+    }
+    function toHuf(amount, cur, rates) {
+        if (cur === 'HUF') return amount;
+        const r = rates[cur];
+        return r ? amount / r : null;
+    }
+
+    // ------------------------------------------------------------ Számlák nézete
+    const institutionName = (d, id) => (d.institutions.find(i => i.id === id) || {}).name || '?';
+    const accLabel = (d, a) => institutionName(d, a.institution_id) + (a.description ? ` – ${a.description}` : '');
+
+    function effectiveCurrency(a) {
+        if (a.kind === 'stock') {
+            const q = (prices.quotes || {})[a.ticker];
+            if (q && q.currency) return q.currency;
+        }
+        return a.currency;
+    }
+
+    function viewAccount(a, d = data) {
+        const v = { ...a, name: institutionName(d, a.institution_id) };
+        if (a.kind === 'stock') {
+            const q = (prices.quotes || {})[a.ticker];
+            const err = (prices.errors || {})[a.ticker] || null;
+            if (q) {
+                Object.assign(v, { last_price: q.price, currency: q.currency, security_name: q.name,
+                                   price_updated: q.updated_at || prices.updated_at, price_error: err });
+            } else if (a.manual_price != null) {
+                Object.assign(v, { last_price: a.manual_price, price_updated: 'kézi ár', price_error: err });
+            } else {
+                Object.assign(v, { last_price: 0, price_updated: null,
+                                   price_error: err || 'Még nincs árfolyam. A háttérfeladat a következő futáskor lekéri.' });
+            }
+            v.balance = (a.quantity || 0) * (v.last_price || 0);
+        } else if (a.kind === 'bond') {
+            try {
+                const info = bondOf(a);
+                v.balance = info.value;
+                v.bond = { accrued: info.accrued, next_coupon: info.next_coupon, matured: info.matured, current_rate: info.current_rate };
+            } catch (e) {
+                v.bond = null;
+            }
+        }
+        return v;
+    }
+
+    function computeTotals(rates) {
+        const totals = { total: 0, befektetes: 0, persely: 0, folyopenz: 0 };
+        const missing = new Set();
+        data.accounts.map(a => viewAccount(a)).forEach(a => {
+            const huf = toHuf(a.balance || 0, a.currency, rates);
+            if (huf === null) { missing.add(a.currency); return; }
+            totals.total += huf;
+            if (a.is_befektetes) totals.befektetes += huf;
+            else if (a.is_persely) totals.persely += huf;
+            else totals.folyopenz += huf;
+        });
+        return { totals, missing: [...missing] };
+    }
+
+    // ------------------------------------------------------------ Validálás: számla
+    function resolveInstitution(d, body) {
+        const iid = body.institution_id;
+        if (iid !== undefined && iid !== null && iid !== '' && iid !== 'new') {
+            const inst = d.institutions.find(i => i.id === Number(iid));
+            if (!inst) fail('Nincs ilyen intézmény');
+            return inst.id;
+        }
+        const name = String(body.institution_name || body.name || '').trim();
+        if (!name) fail('Válassz intézményt, vagy add meg az új intézmény nevét');
+        if (name.length > 60) fail('Az intézmény neve legfeljebb 60 karakter lehet');
+        return getOrCreateInstitution(d, name).id;
+    }
+
+    function getOrCreateInstitution(d, name) {
+        const existing = d.institutions.find(i => i.name.toLocaleLowerCase('hu') === name.toLocaleLowerCase('hu'));
+        if (existing) return existing;
+        const inst = { id: nextId(d, 'institutions'), name };
+        d.institutions.push(inst);
+        return inst;
+    }
+
+    function parseAccount(body, existing) {
+        if (!body || typeof body !== 'object') fail('Hibás kérés');
+        if (!ACCOUNT_TYPES.includes(body.type)) fail('Ismeretlen típus');
+        const kind = body.kind || 'manual';
+        if (!ACCOUNT_KINDS.includes(kind)) fail('Ismeretlen követési mód');
+
+        const out = {
+            type: body.type,
+            description: text(body, 'description', 'Alszámla neve', true, 100),
+            is_persely: flag(body.is_persely),
+            is_befektetes: flag(body.is_befektetes),
+            kind,
+            balance: null, currency: null,
+            ticker: null, quantity: null, manual_price: null,
+            principal: null, start_date: null, maturity_date: null, rates_text: null, interest_mode: null
+        };
+
+        if (kind === 'manual') {
+            out.balance = num(body, 'balance', 'Egyenleg');
+            out.currency = currency(body);
+        } else if (kind === 'stock') {
+            const ticker = String(body.ticker || '').trim().toUpperCase();
+            if (!TICKER_RE.test(ticker)) fail('Érvénytelen ticker (pl. VWCE.DE, AAPL, OTP.BD)');
+            out.ticker = ticker;
+            out.quantity = num(body, 'quantity', 'Darabszám', true, 0);
+            const manual = num(body, 'manual_price', 'Árfolyam', false, 0);
+            const q = (prices.quotes || {})[ticker];
+            if (manual !== null) {
+                out.manual_price = manual;
+                out.currency = currencyAny(body);
+            } else if (existing && existing.ticker === ticker && existing.manual_price != null) {
+                out.manual_price = existing.manual_price;
+                out.currency = existing.currency;
+            } else {
+                out.currency = q ? q.currency : (/^[A-Z]{3}$/.test(String(body.currency || '')) ? body.currency : 'USD');
+            }
+            if (q) out.currency = q.currency;
+        } else {
+            out.principal = num(body, 'principal', 'Befektetett tőke', true, 0.01);
+            out.start_date = dateField(body, 'start_date', 'Vásárlás dátuma');
+            out.maturity_date = dateField(body, 'maturity_date', 'Lejárat', false);
+            if (out.maturity_date && out.maturity_date <= out.start_date) fail('A lejárat legyen későbbi, mint a vásárlás');
+            try { parseRates(body.rates_text); } catch (e) { fail(e.message); }
+            out.rates_text = String(body.rates_text).trim();
+            out.interest_mode = body.interest_mode || 'payout';
+            if (!['payout', 'capitalize'].includes(out.interest_mode)) fail('Ismeretlen kamatfizetési mód');
+            out.currency = currency(body);
+        }
+        return out;
+    }
+
+    function parseGoal(body) {
+        if (!body || typeof body !== 'object') fail('Hibás kérés');
+        const track = flag(body.track_total_wealth);
+        return {
+            name: text(body, 'name', 'Cél neve'),
+            target_amount: num(body, 'target_amount', 'Cél összeg', true, 0.01),
+            current_amount: num(body, 'current_amount', 'Jelenlegi összeg', !track) || 0,
+            currency: currency(body),
+            deadline_year: int(body, 'deadline_year', 'Év', 2000, 2100),
+            deadline_month: int(body, 'deadline_month', 'Hónap', 1, 12),
+            track_total_wealth: track
+        };
+    }
+
+    // ------------------------------------------------------------ Átvezetés segéd
+    function applySide(d, acc, money, qty, sign) {
+        const kind = acc.kind || 'manual';
+        if (kind === 'manual') {
+            acc.balance = (acc.balance || 0) + sign * money;
+        } else if (kind === 'stock') {
+            const newQty = (acc.quantity || 0) + sign * (qty || 0);
+            if (newQty < -1e-9) fail(`Nincs ennyi darab: ${accLabel(d, acc)} (${acc.quantity} db van)`);
+            acc.quantity = Math.max(newQty, 0);
+        }
+    }
+
+    const fmtAmount = (n, cur) => `${new Intl.NumberFormat('hu-HU', { maximumFractionDigits: 2 }).format(n)} ${cur}`;
+
+    // ------------------------------------------------------------ Végpontok
+    async function request(url, options = {}) {
+        if (!data) await load();
+        const method = (options.method || 'GET').toUpperCase();
+        let body = null;
+        if (options.body) {
+            try { body = JSON.parse(options.body); } catch (e) { fail('Hibás kérés'); }
+        }
+        const u = new URL(url, 'https://local.invalid');
+        const m = u.pathname.match(/^\/api\/([a-z]+)(?:\/(\d+))?$/);
+        if (!m) fail('Ismeretlen művelet', 404);
+        const [, res, idStr] = m;
+        const id = idStr ? Number(idStr) : null;
+        const route = `${method} ${res}${id !== null ? '/:id' : ''}`;
+
+        switch (route) {
+            case 'GET config':
+                return { types: ACCOUNT_TYPES, currencies: CURRENCIES, income_categories: INCOME_CATEGORIES };
+
+            case 'GET rates':
+                return currentRates();
+
+            case 'GET quote': {
+                const ticker = String(u.searchParams.get('ticker') || '').trim().toUpperCase();
+                if (!TICKER_RE.test(ticker)) fail('Érvénytelen ticker (pl. VWCE.DE, AAPL, OTP.BD)');
+                const q = (prices.quotes || {})[ticker];
+                if (!q) {
+                    fail(prices.errors && prices.errors[ticker]
+                        ? prices.errors[ticker]
+                        : 'Ehhez a tickerhez még nincs árfolyam. Mentés után a háttérfeladat pár perc alatt lekéri; addig megadhatsz kézi árat.', 404);
+                }
+                return q;
+            }
+
+            // ---------------- Intézmények
+            case 'GET institutions':
+                return [...data.institutions]
+                    .map(i => ({ ...i, account_count: data.accounts.filter(a => a.institution_id === i.id).length }))
+                    .sort((a, b) => a.name.localeCompare(b.name, 'hu'));
+
+            case 'POST institutions': {
+                const name = text(body || {}, 'name', 'Intézmény neve', true, 60);
+                return mutate(d => {
+                    const inst = getOrCreateInstitution(d, name);
+                    return { status: 'success', id: inst.id, name: inst.name };
+                }, `Intézmény: ${name}`);
+            }
+
+            case 'PUT institutions/:id': {
+                const name = text(body || {}, 'name', 'Intézmény neve', true, 60);
+                return mutate(d => {
+                    const inst = d.institutions.find(i => i.id === id);
+                    if (!inst) fail('Nincs ilyen intézmény', 404);
+                    if (d.institutions.some(i => i.id !== id && i.name.toLocaleLowerCase('hu') === name.toLocaleLowerCase('hu'))) {
+                        fail('Már van ilyen nevű intézmény');
+                    }
+                    inst.name = name;
+                    return { status: 'success' };
+                }, `Intézmény átnevezése: ${name}`);
+            }
+
+            case 'DELETE institutions/:id':
+                return mutate(d => {
+                    const idx = d.institutions.findIndex(i => i.id === id);
+                    if (idx < 0) fail('Nincs ilyen intézmény', 404);
+                    const n = d.accounts.filter(a => a.institution_id === id).length;
+                    if (n) fail(`Az intézményben még ${n} alszámla van. Előbb azokat töröld vagy helyezd át.`);
+                    d.institutions.splice(idx, 1);
+                    return { status: 'success' };
+                }, 'Intézmény törlése');
+
+            // ---------------- Számlák
+            case 'GET accounts':
+                return data.accounts.map(a => viewAccount(a));
+
+            case 'POST accounts': {
+                const values = parseAccount(body);
+                return mutate(d => {
+                    const acc = { id: nextId(d, 'accounts'), institution_id: resolveInstitution(d, body), ...values };
+                    d.accounts.push(acc);
+                    return { status: 'success', id: acc.id, needs_quote: acc.kind === 'stock' && !(prices.quotes || {})[acc.ticker] };
+                }, `Új alszámla: ${values.description}`);
+            }
+
+            case 'PUT accounts/:id': {
+                const existing = data.accounts.find(a => a.id === id);
+                if (!existing) fail('Nincs ilyen tétel', 404);
+                const values = parseAccount(body, existing);
+                return mutate(d => {
+                    const acc = d.accounts.find(a => a.id === id);
+                    if (!acc) fail('Nincs ilyen tétel', 404);
+                    Object.assign(acc, values, { institution_id: resolveInstitution(d, body) });
+                    return { status: 'success', needs_quote: acc.kind === 'stock' && !(prices.quotes || {})[acc.ticker] };
+                }, `Alszámla módosítása: ${values.description}`);
+            }
+
+            case 'DELETE accounts/:id':
+                return mutate(d => {
+                    const idx = d.accounts.findIndex(a => a.id === id);
+                    if (idx < 0) fail('Nincs ilyen tétel', 404);
+                    d.accounts.splice(idx, 1);
+                    return { status: 'success' };
+                }, 'Alszámla törlése');
+
+            // ---------------- Bevételek
+            case 'GET income':
+                return [...data.income].sort((a, b) => (b.date.localeCompare(a.date)) || b.id - a.id);
+
+            case 'POST income': {
+                if (!body || typeof body !== 'object') fail('Hibás kérés');
+                const accountId = Number(body.account_id);
+                if (!Number.isInteger(accountId)) fail('Válassz számlát');
+                const amount = num(body, 'amount', 'Összeg', true, 0.01);
+                const date = dateField(body, 'date', 'Dátum');
+                const category = INCOME_CATEGORIES.includes(body.category) ? body.category : 'Egyéb';
+                const note = text(body, 'note', 'Megjegyzés', false, 200);
+                return mutate(d => {
+                    const acc = d.accounts.find(a => a.id === accountId);
+                    if (!acc) fail('Nincs ilyen számla');
+                    if ((acc.kind || 'manual') !== 'manual') fail('Bevételt csak kézi egyenlegű számlához (bank, készpénz) lehet adni');
+                    acc.balance = (acc.balance || 0) + amount;
+                    const tx = { id: nextId(d, 'income'), account_id: accountId, account_label: accLabel(d, acc),
+                                 date, amount, currency: acc.currency, category, note };
+                    d.income.push(tx);
+                    return { status: 'success', id: tx.id };
+                }, `Bevétel: +${fmtAmount(amount, '')}`.trim());
+            }
+
+            case 'DELETE income/:id':
+                return mutate(d => {
+                    const idx = d.income.findIndex(t => t.id === id);
+                    if (idx < 0) fail('Nincs ilyen bevétel', 404);
+                    const tx = d.income[idx];
+                    const acc = d.accounts.find(a => a.id === tx.account_id);
+                    const reverted = !!(acc && acc.currency === tx.currency && (acc.kind || 'manual') === 'manual');
+                    if (reverted) acc.balance = (acc.balance || 0) - tx.amount;
+                    d.income.splice(idx, 1);
+                    return { status: 'success', reverted };
+                }, 'Bevétel törlése');
+
+            // ---------------- Átvezetések
+            case 'GET transfers':
+                return [...data.transfers].sort((a, b) => (b.date.localeCompare(a.date)) || b.id - a.id);
+
+            case 'POST transfers': {
+                if (!body || typeof body !== 'object') fail('Hibás kérés');
+                const fromId = Number(body.from_id), toId = Number(body.to_id);
+                if (!Number.isInteger(fromId) || !Number.isInteger(toId)) fail('Válaszd ki mindkét számlát');
+                if (fromId === toId) fail('A forrás és a cél nem lehet ugyanaz a számla');
+                return mutate(d => {
+                    const src = d.accounts.find(a => a.id === fromId);
+                    const dst = d.accounts.find(a => a.id === toId);
+                    if (!src || !dst) fail('Nincs ilyen számla');
+                    if (src.kind === 'bond' || dst.kind === 'bond') {
+                        fail('Állampapír / kötvény nem lehet átvezetés része. Új vásárlást új tételként vegyél fel.');
+                    }
+                    const srcCur = effectiveCurrency(src), dstCur = effectiveCurrency(dst);
+                    const amount = num(body, 'amount', 'Összeg', true, 0.01);
+                    let toAmount;
+                    if (srcCur === dstCur || dst.kind === 'stock') {
+                        toAmount = num(body, 'to_amount', 'Jóváírt összeg', false, 0.01) ?? amount;
+                    } else {
+                        toAmount = num(body, 'to_amount', 'Jóváírt összeg (más deviza)', true, 0.01);
+                    }
+                    const fromQty = src.kind === 'stock' ? num(body, 'from_qty', 'Eladott darab', true, 0.000001) : null;
+                    const toQty = dst.kind === 'stock' ? num(body, 'to_qty', 'Vásárolt darab', true, 0.000001) : null;
+                    const date = dateField(body, 'date', 'Dátum');
+                    const note = text(body, 'note', 'Megjegyzés', false, 200);
+
+                    applySide(d, src, amount, fromQty, -1);
+                    applySide(d, dst, toAmount, toQty, +1);
+                    const t = {
+                        id: nextId(d, 'transfers'), date,
+                        from_id: fromId, from_label: accLabel(d, src), from_amount: amount, from_currency: srcCur, from_qty: fromQty,
+                        to_id: toId, to_label: accLabel(d, dst), to_amount: toAmount, to_currency: dstCur, to_qty: toQty,
+                        note
+                    };
+                    d.transfers.push(t);
+                    return { status: 'success', id: t.id };
+                }, 'Átvezetés');
+            }
+
+            case 'DELETE transfers/:id':
+                return mutate(d => {
+                    const idx = d.transfers.findIndex(t => t.id === id);
+                    if (idx < 0) fail('Nincs ilyen átvezetés', 404);
+                    const t = d.transfers[idx];
+                    const skipped = [];
+                    [[t.to_id, t.to_amount, t.to_qty, -1, t.to_label], [t.from_id, t.from_amount, t.from_qty, +1, t.from_label]]
+                        .forEach(([accId, money, qty, sign, label]) => {
+                            const acc = d.accounts.find(a => a.id === accId);
+                            if (!acc) { skipped.push(label); return; }
+                            applySide(d, acc, money, qty || 0, sign);
+                        });
+                    d.transfers.splice(idx, 1);
+                    return { status: 'success', skipped };
+                }, 'Átvezetés törlése');
+
+            // ---------------- Célok
+            case 'GET goals':
+                return data.goals;
+
+            case 'POST goals': {
+                const values = parseGoal(body);
+                return mutate(d => {
+                    const g = { id: nextId(d, 'goals'), ...values };
+                    d.goals.push(g);
+                    return { status: 'success', id: g.id };
+                }, `Új cél: ${values.name}`);
+            }
+
+            case 'PUT goals/:id': {
+                const existing = data.goals.find(g => g.id === id);
+                if (!existing) fail('Nincs ilyen cél', 404);
+                const values = parseGoal({ ...existing, ...(body || {}) });
+                return mutate(d => {
+                    const g = d.goals.find(x => x.id === id);
+                    if (!g) fail('Nincs ilyen cél', 404);
+                    Object.assign(g, values);
+                    return { status: 'success' };
+                }, `Cél módosítása: ${values.name}`);
+            }
+
+            case 'DELETE goals/:id':
+                return mutate(d => {
+                    const idx = d.goals.findIndex(g => g.id === id);
+                    if (idx < 0) fail('Nincs ilyen cél', 404);
+                    d.goals.splice(idx, 1);
+                    return { status: 'success' };
+                }, 'Cél törlése');
+
+            // ---------------- Vagyontörténet
+            case 'GET history': {
+                const list = history.filter(h => h && h.date).slice().sort((a, b) => a.date.localeCompare(b.date));
+                const { totals, missing } = computeTotals(currentRates().rates);
+                if (!missing.length && data.accounts.length) {
+                    const today = { date: todayIso(), total_huf: totals.total, befektetes_huf: totals.befektetes,
+                                    persely_huf: totals.persely, folyopenz_huf: totals.folyopenz };
+                    if (list.length && list[list.length - 1].date === today.date) list[list.length - 1] = today;
+                    else list.push(today);
+                }
+                return list;
+            }
+        }
+        fail('Ismeretlen művelet', 404);
+    }
+
+    // ------------------------------------------------------------ Árfolyam-frissítés indítása
+    async function triggerPriceUpdate() {
+        const c = config();
+        const res = await gh('POST', `${repoUrl(c)}/actions/workflows/${WORKFLOW_FILE}/dispatches`, { ref: c.branch });
+        if (res.status === 204) return true;
+        if (res.status === 403 || res.status === 404) {
+            fail('Az árfolyam-frissítés kézi indításához a tokennek "Actions: Read and write" jog kell. A napi automatikus frissítés enélkül is működik.', 403);
+        }
+        fail(`Nem sikerült elindítani az árfolyam-frissítést (${res.status})`, res.status);
+    }
+
+    // ------------------------------------------------------------ Export
+    function exportJson() {
+        const payload = { exported_at: new Date().toISOString().slice(0, 19), ...data, history };
+        return new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    }
+
+    function exportCsv() {
+        const rates = currentRates().rates;
+        const q = v => {
+            const s = String(v ?? '');
+            return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        };
+        const dec = v => (v === null || v === undefined || v === '' ? '' : String(v).replace('.', ','));
+        const rows = [['Intézmény', 'Típus', 'Alszámla', 'Egyenleg', 'Deviza', 'Érték HUF', 'Persely', 'Befektetés',
+                       'Ticker', 'Darab', 'Árfolyam']];
+        data.accounts.map(a => viewAccount(a))
+            .sort((a, b) => a.name.localeCompare(b.name, 'hu') || (a.description || '').localeCompare(b.description || '', 'hu'))
+            .forEach(a => {
+                const huf = toHuf(a.balance || 0, a.currency, rates);
+                rows.push([a.name, a.type, a.description || '', dec((a.balance || 0).toFixed(2)), a.currency,
+                           huf === null ? '' : huf.toFixed(0), a.is_persely ? 'igen' : '', a.is_befektetes ? 'igen' : '',
+                           a.ticker || '', dec(a.quantity), dec(a.last_price)]);
+            });
+        // BOM + pontosvessző: a magyar Excel így nyitja meg helyesen
+        return new Blob(['\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv' });
+    }
+
+    // ------------------------------------------------------------ Kapcsolat ellenőrzése (belépéskor)
+    async function connect(newToken, newCfg) {
+        const prevToken = token(), prevCfg = storageGet('pk_cfg');
+        if (!storageSet('pk_token', newToken)) {
+            fail('A böngésző nem engedi az adatok tárolását (privát mód?).', 400);
+        }
+        setConfig({ ...config(), ...newCfg });
+        try {
+            data = null;
+            await load();
+            return { isNew: sha === null };
+        } catch (e) {
+            storageSet('pk_token', prevToken);
+            storageSet('pk_cfg', prevCfg);
+            data = null;
+            throw e;
+        }
+    }
+
+    function logout() {
+        storageSet('pk_token', null);
+        data = null; sha = null;
+    }
+
+    return {
+        request, load, reloadPrices, triggerPriceUpdate, exportJson, exportCsv,
+        connect, logout, hasToken, config,
+        age: () => Date.now() - loadedAt,
+        pricesUpdatedAt: () => prices.updated_at,
+        isNewFile: () => sha === null,
+        historyUrl: () => {
+            const c = config();
+            return `https://github.com/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/commits/${encodeURIComponent(c.branch)}`;
+        },
+        // teszteléshez
+        _bondInfo: bondInfo
+    };
+})();

@@ -1,0 +1,9 @@
+/* Custom styling if needed on top of Tailwind */
+body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+canvas {
+    max-width: 100%;
+}
