@@ -523,7 +523,7 @@ const Store = (() => {
     function computeTotals(rates) {
         const totals = { total: 0, befektetes: 0, persely: 0, folyopenz: 0 };
         const missing = new Set();
-        data.accounts.map(a => viewAccount(a)).forEach(a => {
+        data.accounts.filter(a => !a.exclude_total).map(a => viewAccount(a)).forEach(a => {
             const huf = toHuf(a.balance || 0, a.currency, rates);
             if (huf === null) { missing.add(a.currency); return; }
             totals.total += huf;
@@ -729,6 +729,17 @@ const Store = (() => {
                     Object.assign(acc, values, { institution_id: resolveInstitution(d, body) });
                     return { status: 'success', needs_quote: acc.kind === 'stock' && !(prices.quotes || {})[acc.ticker] };
                 }, `Alszámla módosítása: ${values.description}`);
+            }
+
+            // Szemikon: alszámla kihagyása az összesítésből (minden eszközön érvényes)
+            case 'PATCH accounts/:id': {
+                if (!body || typeof body.exclude_total !== 'boolean') fail('Hibás kérés');
+                return mutate(d => {
+                    const acc = d.accounts.find(a => a.id === id);
+                    if (!acc) fail('Nincs ilyen tétel', 404);
+                    if (body.exclude_total) acc.exclude_total = true; else delete acc.exclude_total;
+                    return { status: 'success' };
+                }, `${body.exclude_total ? 'Kihagyva' : 'Visszavéve'} az összesítésbe: ${accLabel(data, data.accounts.find(a => a.id === id) || {})}`);
             }
 
             case 'DELETE accounts/:id':

@@ -38,7 +38,7 @@ npx tailwindcss@3 -c tailwind.config.js -i src/tailwind.input.css -o css/tailwin
 - `financedata.json` – a fő adatfájl:
   `{version, seq{}, institutions[{id,name}], accounts[...], goals[], income[], transfers[]}`
   - Egy intézmény (bank, pl. Revolut) alatt több alszámla van (`institution_id`).
-  - `accounts` mezők: `id, institution_id, type, description, kind (manual|stock|bond), balance (csak manual), currency, is_persely, is_befektetes, ticker, quantity, manual_price, principal, start_date, maturity_date, rates_text, interest_mode`.
+  - `accounts` mezők: `id, institution_id, type, description, kind (manual|stock|bond), balance (csak manual), currency, is_persely, is_befektetes, ticker, quantity, manual_price, principal, start_date, maturity_date, rates_text, interest_mode, exclude_total` (`exclude_total: true` = szemikonnal kihagyva az összesítésből; csak akkor van jelen, ha igaz).
   - Kötvény (FixMÁP/Bónusz jellegű): napi időarányos kamat (tényleges napok / 365), kifizetés vagy tőkésítés (`interest_mode`); febr. 29. → 28-ként kezelve.
 - `prices.json` – `{rates, quotes{ticker:{price,currency,name,updated_at}}, errors, updated_at}`.
 - `history.json` – napi vagyon-pillanatképek (Europe/Budapest dátum).

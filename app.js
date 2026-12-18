@@ -448,7 +448,7 @@ function updateDashboard() {
 
     accounts.forEach(acc => {
         const valInHuf = convertToHUF(acc.balance, acc.currency);
-        const v = valInHuf ?? 0;
+        const v = acc.exclude_total ? 0 : (valInHuf ?? 0);
         totalHUF += v;
 
         if (acc.is_befektetes) totalBefektetes += v;
@@ -463,7 +463,7 @@ function updateDashboard() {
         if (!currencyAccordionData[acc.currency]) {
             currencyAccordionData[acc.currency] = { totalOriginal: 0, totalHUF: 0, hasRate: valInHuf !== null, accounts: [] };
         }
-        currencyAccordionData[acc.currency].totalOriginal += acc.balance;
+        if (!acc.exclude_total) currencyAccordionData[acc.currency].totalOriginal += acc.balance;
         currencyAccordionData[acc.currency].totalHUF += v;
         currencyAccordionData[acc.currency].accounts.push(acc);
     });
@@ -522,12 +522,30 @@ function accordionShell(container, id, titleHtml, rightHtml) {
 
 function accountRow(labelHtml, acc) {
     const row = document.createElement('div');
-    row.className = 'flex justify-between items-center py-2 text-sm';
+    row.className = 'flex justify-between items-center gap-2 py-2 text-sm' + (acc.exclude_total ? ' opacity-50' : '');
     row.innerHTML = `
-        <span class="text-slate-600">${labelHtml}</span>
-        <span class="font-medium text-slate-800">${formatMoney(acc.balance, acc.currency)}</span>
+        <span class="text-slate-600 flex-1">${labelHtml}</span>
+        <span class="font-medium text-slate-800 ${acc.exclude_total ? 'line-through' : ''}">${formatMoney(acc.balance, acc.currency)}</span>
+        ${eyeButton(acc)}
     `;
     return row;
+}
+
+// Szemikon: az alszámla benne van-e az összesítésben
+function eyeButton(acc) {
+    return acc.exclude_total
+        ? `<button onclick="toggleExclude(${acc.id}, false)" class="text-slate-400 hover:text-indigo-500 transition-colors p-1" title="Kihagyva az összesítésből – kattints a visszavételhez"><i class="fa-solid fa-eye-slash"></i></button>`
+        : `<button onclick="toggleExclude(${acc.id}, true)" class="text-slate-400 hover:text-indigo-500 transition-colors p-1" title="Benne van az összesítésben – kattints a kihagyáshoz"><i class="fa-solid fa-eye"></i></button>`;
+}
+
+async function toggleExclude(id, exclude) {
+    try {
+        await api(`/api/accounts/${id}`, jsonOptions('PATCH', { exclude_total: exclude }));
+        showToast(exclude ? 'Kihagyva az összesítésből' : 'Újra benne van az összesítésben');
+        await fetchData();
+    } catch (e) {
+        showToast(e.message, 'error');
+    }
 }
 
 function badges(acc) {
@@ -700,7 +718,7 @@ function renderAccounts() {
         }
         const g = groups.get(acc.institution_id);
         g.accounts.push(acc);
-        g.totalHUF += convertToHUF(acc.balance, acc.currency) ?? 0;
+        if (!acc.exclude_total) g.totalHUF += convertToHUF(acc.balance, acc.currency) ?? 0;
     });
 
     const huf = a => convertToHUF(a.balance, a.currency) ?? 0;
@@ -735,7 +753,8 @@ function renderAccounts() {
         list.appendChild(head);
 
         g.accounts.sort(bySort).forEach(acc => {
-            let nameDisplay = `<span class="text-slate-300 mr-1">└</span>${esc(acc.description || acc.type)}` + badges(acc);
+            let nameDisplay = `<span class="text-slate-300 mr-1">└</span>${esc(acc.description || acc.type)}` + badges(acc)
+                + (acc.exclude_total ? ' <span class="text-xs text-slate-400 whitespace-nowrap"><i class="fa-solid fa-eye-slash mr-1"></i>kihagyva</span>' : '');
             nameDisplay += autoDetails(acc);
             let balance = formatMoney(acc.balance, acc.currency);
             if (acc.currency !== 'HUF') {
@@ -743,13 +762,14 @@ function renderAccounts() {
                 balance += `<br><span class="text-xs text-slate-400 font-normal">${h === null ? 'nincs árfolyam' : '≈ ' + formatMoney(h, 'HUF')}</span>`;
             }
             const tr = document.createElement('tr');
-            tr.className = 'border-b border-slate-50 hover:bg-slate-50/50 transition-colors';
+            tr.className = 'border-b border-slate-50 hover:bg-slate-50/50 transition-colors' + (acc.exclude_total ? ' opacity-50' : '');
             tr.innerHTML = `
                 <td class="py-3 px-3 pl-8 font-medium text-slate-700">${nameDisplay}</td>
                 <td class="py-3 px-3 text-slate-500 text-sm"><span class="bg-slate-100 px-2 py-1 rounded-md">${esc(acc.type)}</span></td>
                 <td class="py-3 px-3 text-right font-semibold text-emerald-600">${balance}</td>
                 <td class="py-3 px-3 text-center">
                     <div class="flex justify-center gap-2">
+                        ${eyeButton(acc)}
                         ${acc.kind === 'bond' ? '' : `<button onclick="openTransferModal(${acc.id})" class="text-slate-400 hover:text-indigo-500 transition-colors p-1" title="Átvezetés innen"><i class="fa-solid fa-right-left"></i></button>`}
                         <button onclick="editAccount(${acc.id})" class="text-slate-400 hover:text-indigo-500 transition-colors p-1" title="Szerkesztés"><i class="fa-solid fa-pen"></i></button>
                         <button onclick="deleteAccount(${acc.id})" class="text-slate-400 hover:text-red-500 transition-colors p-1" title="Törlés"><i class="fa-solid fa-trash"></i></button>
@@ -871,7 +891,7 @@ function autoDetails(acc) {
 // ------------------------------------------------------------ Célok
 
 function totalWealthHUF() {
-    return accounts.reduce((sum, acc) => sum + (convertToHUF(acc.balance, acc.currency) ?? 0), 0);
+    return accounts.filter(acc => !acc.exclude_total).reduce((sum, acc) => sum + (convertToHUF(acc.balance, acc.currency) ?? 0), 0);
 }
 
 function goalCurrentAmount(goal) {
