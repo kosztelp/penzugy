@@ -1,0 +1,51 @@
+# Pénzügyi Követő – útmutató Claude-nak
+
+Személyes pénzügyi követő webapp. A felhasználó magyar, mindig magyarul válaszolj.
+
+## Legfontosabb szabályok
+
+- **Ez a repó (`kosztelp/penzugy`) NYILVÁNOS.** Soha ne kerüljön ide pénzügyi adat: `financedata*.json`, `prices.json`, `history.json`, `*.db`, mentések, exportok, valódi számlanevek, összegek, tokenek. A `.gitignore` ezeket kizárja; ne kerüld meg.
+- Az adatok a **privát** `kosztelp/data` repóban vannak. Onnan semmit ne másolj ide.
+- Tokent soha ne kérj a chatben. A felhasználó csak az appba írja be.
+- Commitolni és pusholni csak akkor szabad, ha a felhasználó kéri.
+- Pontosság > gyorsaság. Ha valamit nem tudsz biztosan, mondd ki. Jelöld: „biztos”, „valószínű”, „bizonytalan”. Legfeljebb 1–3 célzott kérdést tegyél fel egyszerre.
+
+## Felépítés
+
+Statikus SPA GitHub Pages-en: https://kosztelp.github.io/penzugy/ – nincs szerver, nincs build lépés a futtatáshoz.
+
+- `index.html` – a teljes UI (Tailwind osztályokkal), szigorú CSP metatag. Engedélyezett `connect-src`: `https://api.github.com`, `https://open.er-api.com`. Új külső kapcsolatnál a CSP-t is bővíteni kell.
+- `store.js` – a `Store` IIFE. A böngészőben emulálja a korábbi Flask `/api/...` végpontokat (`Store.request(url, options)` router), és a GitHub Contents API-n át olvassa/írja a privát repót.
+  - Írás: PUT `sha`-val. 409/422 = ütközés → a `mutate()` újratölt és újra alkalmazza a módosítást, legfeljebb 3-szor. Olvasás `cache: 'no-store'`.
+  - localStorage kulcsok: `pk_token`, `pk_cfg` (owner `kosztelp`, repo `data`, path `financedata.json`, branch `main`), `pk_token_exp_auto` (a `github-authentication-token-expiration` válaszfejlécből, ha a böngésző látja), `pk_token_exp_manual`.
+  - Fontos függvények: `load`, `reloadPrices`, `triggerPriceUpdate`, `exportJson`, `exportCsv`, `connect` (hibánál visszaállítja a régi tokent/beállítást), `logout`, `tokenInfo`, `setManualExpiry`.
+- `app.js` – UI-logika. Az `api()` a `Store.request`-et hívja, hitelesítési hibánál bejelentkező ablakot nyit. Nézetek, köztük a Beállítások (`view-settings`): token cseréje és lejárata (figyelmeztetés ≤14 napnál), exportok (CSV/JSON), adatrepó megnyitása, kijelentkezés. Mobilon a `switchTab` bezárja az oldalsávot.
+- `css/tailwind.css` – lefordított Tailwind v3 (3.4.x). `css/style.css` – saját stílusok.
+- `vendor/` – helyben tárolt Chart.js 4 és Font Awesome Free 6 (csak woff2). Nincs CDN.
+- `manifest.webmanifest`, `icons/` – PWA (telefonon „hozzáadás a kezdőképernyőhöz”).
+
+### Tailwind újrafordítása
+
+Ha új Tailwind osztályt használsz az `index.html`-ben vagy az `app.js`-ben, fordítsd újra:
+
+```
+npx tailwindcss@3 -c tailwind.config.js -i src/tailwind.input.css -o css/tailwind.css --minify
+```
+
+## Az adatrepó (`kosztelp/data`, privát)
+
+- `financedata.json` – a fő adatfájl:
+  `{version, seq{}, institutions[{id,name}], accounts[...], goals[], income[], transfers[]}`
+  - Egy intézmény (bank, pl. Revolut) alatt több alszámla van (`institution_id`).
+  - `accounts` mezők: `id, institution_id, type, description, kind (manual|stock|bond), balance (csak manual), currency, is_persely, is_befektetes, ticker, quantity, manual_price, principal, start_date, maturity_date, rates_text, interest_mode`.
+  - Kötvény (FixMÁP/Bónusz jellegű): napi időarányos kamat (tényleges napok / 365), kifizetés vagy tőkésítés (`interest_mode`); febr. 29. → 28-ként kezelve.
+- `prices.json` – `{rates, quotes{ticker:{price,currency,name,updated_at}}, errors, updated_at}`.
+- `history.json` – napi vagyon-pillanatképek (Europe/Budapest dátum).
+- `scripts/update_prices.py` + `.github/workflows/arfolyam.yml` – GitHub Action, naponta (`cron: '47 21 * * *'`) és kézi indításra (`workflow_dispatch`). Árfolyamok: open.er-api; részvényárak: Yahoo chart végpont (GBp → GBP). `arfolyam-bot` néven commitol.
+  - Az app frissítés gombja ezt a workflow-t indítja, ehhez a tokennek „Actions: Read and write” jog kell (a „Contents: Read and write” mellett).
+- A `data` repóba egy másik projekt is ír (`workout-tracker/`, `strava.yml`, `scripts/strava_send.py`). Ezekhez ne nyúlj.
+
+## Előzmények
+
+- Korábban helyi Flask + SQLite app volt (`C:\Users\Asus\Documents\PenzugyiKoveto`). Az adatokat átvittük a `data` repóba; a helyi verziót már nem használjuk, mert nem szinkronizál.
+- Tesztelés eddig: Playwright, mockolt GitHub API-val (bejelentkezés, mentés, ütközéskezelés, exportok, mobilnézet).
