@@ -16,7 +16,7 @@ const Store = (() => {
     const STALE_RATES_MS = 2 * 24 * 3600 * 1000;
 
     const EMPTY_DATA = () => ({
-        version: 1, seq: {}, institutions: [], accounts: [], goals: [], income: [], transfers: []
+        version: 1, seq: {}, institutions: [], accounts: [], goals: [], income: [], transfers: [], expected: []
     });
 
     let data = null;       // financedata.json tartalma
@@ -617,8 +617,84 @@ const Store = (() => {
             currency: currency(body),
             deadline_year: int(body, 'deadline_year', 'Év', 2000, 2100),
             deadline_month: int(body, 'deadline_month', 'Hónap', 1, 12),
-            track_total_wealth: track
+            track_total_wealth: track,
+            stages: parseStages(body)
         };
+    }
+
+    // Cél szakaszai: halmozott mérföldkövek (az összeg = ennyinél kész a szakasz), a cél összegénél kisebbek
+    function parseStages(body) {
+        const raw = body.stages == null ? [] : body.stages;
+        if (!Array.isArray(raw)) fail('Hibás szakaszlista');
+        if (raw.length > 20) fail('Legfeljebb 20 szakasz lehet');
+        const target = Number(String(body.target_amount).replace(',', '.'));
+        const stages = raw.map((st, i) => {
+            if (!st || typeof st !== 'object') fail('Hibás szakasz');
+            const label = `${i + 1}. szakasz`;
+            const name = text(st, 'name', `${label} neve`, true, 60);
+            const amount = num(st, 'amount', `${label} összege`, true, 0.01);
+            const dl = String(st.deadline || '').trim();
+            if (dl && !/^\d{4}-(0[1-9]|1[0-2])$/.test(dl)) fail(`${label}: érvénytelen határidő`);
+            if (Number.isFinite(target) && amount >= target) fail(`${label} összege kisebb legyen a cél összegénél (az utolsó szakasz maga a cél)`);
+            return dl ? { name, amount, deadline: dl } : { name, amount };
+        });
+        stages.sort((a, b) => a.amount - b.amount);
+        return stages;
+    }
+
+    // ------------------------------------------------------------ Várható bevételek
+    const daysInMonth = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();   // m: 1-12
+    // Következő havi időpont, az eredeti napot megtartva (31. → hónap utolsó napja)
+    function nextMonthly(iso, day) {
+        let [y, m] = iso.split('-').map(Number);
+        m += 1; if (m > 12) { m = 1; y += 1; }
+        const dd = Math.min(day, daysInMonth(y, m));
+        return `${y}-${String(m).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    }
+    function parseExpected(body) {
+        if (!body || typeof body !== 'object') fail('Hibás kérés');
+        const accountId = Number(body.account_id);
+        if (!Number.isInteger(accountId)) fail('Válassz számlát');
+        const date = dateField(body, 'date', 'Dátum');
+        const repeat = body.repeat === 'monthly' ? 'monthly' : 'none';
+        let remaining = null;
+        if (repeat === 'monthly' && body.remaining != null && String(body.remaining).trim() !== '') {
+            remaining = int(body, 'remaining', 'Alkalmak száma', 1, 600);
+        }
+        return {
+            account_id: accountId,
+            amount: num(body, 'amount', 'Összeg', true, 0.01),
+            date,
+            day: Number(date.slice(8, 10)),
+            category: INCOME_CATEGORIES.includes(body.category) ? body.category : 'Egyéb',
+            note: text(body, 'note', 'Megjegyzés', false, 200),
+            repeat,
+            remaining
+        };
+    }
+    function manualAccountOf(d, accountId) {
+        const acc = d.accounts.find(a => a.id === accountId);
+        if (!acc) fail('Nincs ilyen számla');
+        if ((acc.kind || 'manual') !== 'manual') fail('Bevételt csak kézi egyenlegű számlához (bank, készpénz) lehet adni');
+        return acc;
+    }
+    function addIncome(d, accountId, amount, date, category, note) {
+        const acc = manualAccountOf(d, accountId);
+        acc.balance = (acc.balance || 0) + amount;
+        const tx = { id: nextId(d, 'income'), account_id: accountId, account_label: accLabel(d, acc),
+                     date, amount, currency: acc.currency, category, note };
+        d.income.push(tx);
+        return tx;
+    }
+    // Ismétlődőnél a következő alkalomra lép, egyébként (vagy az utolsó alkalom után) törli
+    function advanceExpected(d, e) {
+        if (e.repeat === 'monthly' && (e.remaining == null || e.remaining > 1)) {
+            e.date = nextMonthly(e.date, e.day || Number(e.date.slice(8, 10)));
+            if (e.remaining != null) e.remaining -= 1;
+            return false;
+        }
+        d.expected.splice(d.expected.indexOf(e), 1);
+        return true;
     }
 
     // ------------------------------------------------------------ Átvezetés segéd
@@ -644,11 +720,11 @@ const Store = (() => {
             try { body = JSON.parse(options.body); } catch (e) { fail('Hibás kérés'); }
         }
         const u = new URL(url, 'https://local.invalid');
-        const m = u.pathname.match(/^\/api\/([a-z]+)(?:\/(\d+))?$/);
+        const m = u.pathname.match(/^\/api\/([a-z]+)(?:\/(\d+)(?:\/([a-z]+))?)?$/);
         if (!m) fail('Ismeretlen művelet', 404);
-        const [, res, idStr] = m;
+        const [, res, idStr, action] = m;
         const id = idStr ? Number(idStr) : null;
-        const route = `${method} ${res}${id !== null ? '/:id' : ''}`;
+        const route = `${method} ${res}${id !== null ? '/:id' : ''}${action ? '/' + action : ''}`;
 
         switch (route) {
             case 'GET config':
@@ -763,16 +839,70 @@ const Store = (() => {
                 const category = INCOME_CATEGORIES.includes(body.category) ? body.category : 'Egyéb';
                 const note = text(body, 'note', 'Megjegyzés', false, 200);
                 return mutate(d => {
-                    const acc = d.accounts.find(a => a.id === accountId);
-                    if (!acc) fail('Nincs ilyen számla');
-                    if ((acc.kind || 'manual') !== 'manual') fail('Bevételt csak kézi egyenlegű számlához (bank, készpénz) lehet adni');
-                    acc.balance = (acc.balance || 0) + amount;
-                    const tx = { id: nextId(d, 'income'), account_id: accountId, account_label: accLabel(d, acc),
-                                 date, amount, currency: acc.currency, category, note };
-                    d.income.push(tx);
+                    const tx = addIncome(d, accountId, amount, date, category, note);
                     return { status: 'success', id: tx.id };
                 }, `Bevétel: +${fmtAmount(amount, '')}`.trim());
             }
+
+            // ---------------- Várható bevételek
+            case 'GET expected':
+                return (data.expected || []).map(e => {
+                    const acc = data.accounts.find(a => a.id === e.account_id);
+                    return { ...e, currency: acc ? acc.currency : null, account_label: acc ? accLabel(data, acc) : '(törölt számla)' };
+                }).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+
+            case 'POST expected': {
+                const values = parseExpected(body);
+                return mutate(d => {
+                    d.expected = d.expected || [];
+                    manualAccountOf(d, values.account_id);
+                    const e = { id: nextId(d, 'expected'), ...values };
+                    d.expected.push(e);
+                    return { status: 'success', id: e.id };
+                }, `Várható bevétel: +${fmtAmount(values.amount, '')}`.trim());
+            }
+
+            case 'PUT expected/:id': {
+                const values = parseExpected(body);
+                return mutate(d => {
+                    const e = (d.expected || []).find(x => x.id === id);
+                    if (!e) fail('Nincs ilyen tétel', 404);
+                    manualAccountOf(d, values.account_id);
+                    Object.assign(e, values);
+                    return { status: 'success' };
+                }, 'Várható bevétel módosítása');
+            }
+
+            case 'DELETE expected/:id':
+                return mutate(d => {
+                    const e = (d.expected || []).find(x => x.id === id);
+                    if (!e) fail('Nincs ilyen tétel', 404);
+                    d.expected.splice(d.expected.indexOf(e), 1);
+                    return { status: 'success' };
+                }, 'Várható bevétel törlése');
+
+            // Megérkezett: rendes bevétel lesz belőle (az összeg és a dátum felülírható)
+            case 'POST expected/:id/receive': {
+                const b = body || {};
+                return mutate(d => {
+                    const e = (d.expected || []).find(x => x.id === id);
+                    if (!e) fail('Nincs ilyen tétel', 404);
+                    const amount = b.amount != null && String(b.amount).trim() !== '' ? num(b, 'amount', 'Összeg', true, 0.01) : e.amount;
+                    const date = b.date ? dateField(b, 'date', 'Dátum') : e.date;
+                    const tx = addIncome(d, e.account_id, amount, date, e.category, e.note);
+                    const done = advanceExpected(d, e);
+                    return { status: 'success', id: tx.id, done, next: done ? null : e.date };
+                }, 'Várható bevétel megérkezett');
+            }
+
+            // Ez az alkalom elmarad: ismétlődőnél a következőre lép
+            case 'POST expected/:id/skip':
+                return mutate(d => {
+                    const e = (d.expected || []).find(x => x.id === id);
+                    if (!e) fail('Nincs ilyen tétel', 404);
+                    const done = advanceExpected(d, e);
+                    return { status: 'success', done, next: done ? null : e.date };
+                }, 'Várható bevétel kihagyva');
 
             case 'DELETE income/:id':
                 return mutate(d => {

@@ -71,16 +71,13 @@
             <button onclick="openIncomeModal()" class="mr-2 md:mr-6 bg-emerald-500 hover:bg-emerald-600 text-white px-3 md:px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition-colors flex-shrink-0" title="Bevétel rögzítése">
                 <i class="fa-solid fa-plus md:mr-1"></i><span class="hidden md:inline"> Bevétel</span>
             </button>
-            <div class="text-right group relative cursor-pointer flex-shrink-0">
+            <div class="text-right group relative cursor-pointer flex-shrink-0" onmouseenter="renderWealthTooltip()" onclick="renderWealthTooltip()">
                 <p class="text-[10px] md:text-xs font-semibold text-slate-400 uppercase tracking-wide">Teljes Vagyon</p>
                 <h2 class="text-lg md:text-2xl font-bold text-emerald-600 whitespace-nowrap" id="total-wealth">0 Ft</h2>
                 
                 <!-- Hover Tooltip -->
-                <div class="absolute invisible group-hover:visible opacity-0 group-hover:opacity-100 transition-all duration-300 bg-slate-800 text-white p-4 rounded-xl shadow-xl -bottom-2 translate-y-full right-0 w-64 z-50">
-                    <h3 class="text-sm font-semibold mb-3 text-slate-300 border-b border-slate-700 pb-2">Megoszlás</h3>
-                    <ul id="currency-breakdown" class="text-sm space-y-2">
-                        <!-- Populated by JS -->
-                    </ul>
+                <div class="absolute invisible group-hover:visible opacity-0 group-hover:opacity-100 transition-all duration-300 bg-slate-800 text-white p-4 rounded-xl shadow-xl -bottom-2 translate-y-full right-0 w-80 max-w-[90vw] z-50 text-left cursor-default">
+                    <div id="wealth-tooltip" class="text-sm space-y-3"><!-- JS tölti --></div>
                 </div>
             </div>
         </header>
@@ -350,6 +347,19 @@
                     </div>
                     <button onclick="openIncomeModal()" class="bg-emerald-500 hover:bg-emerald-600 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors shadow-sm"><i class="fa-solid fa-plus mr-2"></i> Új bevétel</button>
                 </div>
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
+                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-hourglass-half text-indigo-500"></i> Várható bevételek</h3>
+                        <button onclick="openExpectedModal()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-emerald-500"></i> Várható bevétel</button>
+                    </div>
+                    <p class="text-sm text-slate-500 mb-4">Még nem érkezett meg, ezért nem számít bele az egyenlegbe. Ha megjött, nyomd meg a <i class="fa-solid fa-check text-emerald-600"></i> gombot: rendes bevétel lesz belőle.</p>
+                    <div id="expected-summary" class="text-sm text-slate-600 mb-3"></div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <tbody id="expected-list"></tbody>
+                        </table>
+                    </div>
+                </div>
                 <div id="income-summary" class="grid grid-cols-1 md:grid-cols-3 gap-6"></div>
                 <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
                     <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-calendar text-indigo-500"></i> Havi bontás</h3>
@@ -507,7 +517,7 @@
 
     <!-- Add/Edit Goal Modal -->
     <div id="goalModal" class="fixed inset-0 bg-slate-900 bg-opacity-40 backdrop-blur-sm hidden flex items-center justify-center z-50">
-        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-2xl">
+        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-2xl max-h-[95vh] overflow-y-auto">
             <h3 class="text-2xl font-bold text-slate-800 mb-6" id="goal-modal-title">Új Cél</h3>
             <form id="goal-form" onsubmit="saveGoal(event)">
                 <input type="hidden" id="goal-id">
@@ -546,6 +556,12 @@
                         <label class="block text-sm font-semibold text-slate-600 mb-2">Hónap</label>
                         <input type="number" id="goal-month" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" min="1" max="12">
                     </div>
+                </div>
+                <div class="mb-6">
+                    <label class="block text-sm font-semibold text-slate-600 mb-1">Szakaszok <span class="text-xs font-normal text-slate-400">(opcionális)</span></label>
+                    <p class="text-xs text-slate-400 mb-3">Részcélok útközben. Az összeg azt jelenti, hány forintnál (a cél devizájában) van kész a szakasz, pl. 1 000 000-s célnál: Foglaló 200 000, Felszerelés 500 000. Az utolsó szakasz maga a cél.</p>
+                    <div id="goal-stages" class="space-y-2"></div>
+                    <button type="button" onclick="addStageRow()" class="mt-2 text-sm font-semibold text-indigo-600 hover:underline"><i class="fa-solid fa-plus mr-1"></i>Szakasz hozzáadása</button>
                 </div>
                 <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-slate-100">
                     <button type="button" onclick="toggleModal('goalModal')" class="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors">Mégsem</button>
@@ -647,6 +663,59 @@
                 <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-slate-100">
                     <button type="button" onclick="toggleModal('incomeModal')" class="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors">Mégsem</button>
                     <button type="submit" class="px-5 py-2.5 bg-emerald-500 text-white font-medium rounded-xl hover:bg-emerald-600 transition-colors shadow-sm">Hozzáadás</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Várható bevétel -->
+    <div id="expectedModal" class="fixed inset-0 bg-slate-900 bg-opacity-40 backdrop-blur-sm hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-2xl max-h-[95vh] overflow-y-auto">
+            <h3 class="text-2xl font-bold text-slate-800 mb-6" id="expected-modal-title">Várható bevétel</h3>
+            <form id="expected-form" onsubmit="saveExpected(event)">
+                <input type="hidden" id="expected-id">
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Összeg</label>
+                    <div class="flex gap-3 items-center">
+                        <input type="number" step="0.01" min="0.01" id="expected-amount" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all text-lg font-semibold">
+                        <span id="expected-currency" class="text-slate-500 font-semibold w-12">HUF</span>
+                    </div>
+                </div>
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Melyik számlára érkezik?</label>
+                    <select id="expected-account" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateExpectedCurrency()"></select>
+                </div>
+                <div class="mb-5 flex gap-4">
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Kategória</label>
+                        <select id="expected-category" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"></select>
+                    </div>
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2" id="expected-date-label">Mikor várható?</label>
+                        <input type="date" id="expected-date" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    </div>
+                </div>
+                <div class="mb-5 flex gap-4">
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Ismétlődés</label>
+                        <select id="expected-repeat" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateExpectedRepeat()">
+                            <option value="none">Egyszeri</option>
+                            <option value="monthly">Havonta</option>
+                        </select>
+                    </div>
+                    <div class="w-1/2" id="expected-remaining-wrap">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2">Hány alkalom?</label>
+                        <input type="number" min="1" max="600" step="1" id="expected-remaining" placeholder="amíg nem törlöm" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    </div>
+                </div>
+                <p id="expected-repeat-hint" class="text-xs text-slate-400 -mt-3 mb-5">Pl. ösztöndíj: havonta, 5 alkalom. Üresen hagyva addig ismétlődik, amíg nem törlöd.</p>
+                <div class="mb-8">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2">Megjegyzés <span class="text-xs font-normal text-slate-400">(Opcionális)</span></label>
+                    <input type="text" id="expected-note" maxlength="200" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                </div>
+                <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-slate-100">
+                    <button type="button" onclick="toggleModal('expectedModal')" class="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors">Mégsem</button>
+                    <button type="submit" class="px-5 py-2.5 bg-emerald-500 text-white font-medium rounded-xl hover:bg-emerald-600 transition-colors shadow-sm">Mentés</button>
                 </div>
             </form>
         </div>
