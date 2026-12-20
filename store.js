@@ -1058,18 +1058,19 @@ const Store = (() => {
 
             // ---------------- Vagyontörténet
             case 'GET history': {
-                // Ha a napi pontban van alszámlánkénti bontás, abból számoljuk újra, így a szemikonnal
-                // kihagyott alszámlák a múltbeli pontokból is kimaradnak (és visszakapcsolva visszakerülnek).
-                // A bontás nélküli (régebbi) pontok változatlanok.
+                // A napi pont összegei minden alszámlát tartalmaznak. Ha a pontban van alszámlánkénti érték
+                // ('accounts': {id: {huf, cat}}, teljes vagy részleges), a szemikonnal kihagyott alszámlákat
+                // kivonjuk belőle, így a grafikon is követi a szemikont. Bontás nélküli pontok változatlanok.
                 const hidden = new Set(data.accounts.filter(a => a.exclude_total).map(a => String(a.id)));
                 const list = history.filter(h => h && h.date).map(h => {
-                    if (!h.accounts || typeof h.accounts !== 'object') return h;
-                    const t = { date: h.date, total_huf: 0, befektetes_huf: 0, persely_huf: 0, folyopenz_huf: 0, detailed: true };
+                    if (!h.accounts || typeof h.accounts !== 'object' || !hidden.size) return h;
+                    const t = { date: h.date, total_huf: h.total_huf, befektetes_huf: h.befektetes_huf,
+                                persely_huf: h.persely_huf, folyopenz_huf: h.folyopenz_huf };
                     Object.entries(h.accounts).forEach(([id, v]) => {
-                        if (hidden.has(id) || !v || !Number.isFinite(v.huf)) return;
-                        t.total_huf += v.huf;
+                        if (!hidden.has(id) || !v || !Number.isFinite(v.huf)) return;
+                        t.total_huf -= v.huf;
                         const key = `${v.cat}_huf`;
-                        if (key in t) t[key] += v.huf;
+                        if (Number.isFinite(t[key])) t[key] -= v.huf;
                     });
                     return t;
                 }).sort((a, b) => a.date.localeCompare(b.date));
