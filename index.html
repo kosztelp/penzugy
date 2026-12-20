@@ -35,10 +35,7 @@
                 <i class="fa-solid fa-building-columns w-5"></i> Számlák és befektetések
             </button>
             <button onclick="switchTab('goals')" id="nav-goals" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-800 rounded-xl transition-colors text-left">
-                <i class="fa-solid fa-bullseye w-5"></i> Pénzügyi Célok
-            </button>
-            <button onclick="switchTab('income')" id="nav-income" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-800 rounded-xl transition-colors text-left">
-                <i class="fa-solid fa-arrow-trend-up w-5"></i> Bevételek
+                <i class="fa-solid fa-bullseye w-5"></i> Tervezés
             </button>
             <button onclick="switchTab('settings')" id="nav-settings" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-800 rounded-xl transition-colors text-left">
                 <i class="fa-solid fa-gear w-5"></i> Beállítások
@@ -216,16 +213,102 @@
 
             <!-- Goals View -->
             <div id="view-goals" class="hidden space-y-6">
-                <div class="flex justify-between items-center mb-4">
-                    <div>
-                        <h2 class="text-2xl font-bold text-slate-800">Pénzügyi Célok</h2>
-                        <p class="text-slate-500 mt-1">Kövesd nyomon, hol tartasz a megvalósításukban.</p>
+                <div>
+                    <h2 class="text-2xl font-bold text-slate-800">Tervezés</h2>
+                    <p class="text-slate-500 mt-1">Célok, várható bevételek és kiadások egy helyen.</p>
+                </div>
+
+                <!-- Pénzügyi célok -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
+                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-bullseye text-indigo-500"></i> Pénzügyi célok</h3>
+                        <button onclick="openGoalModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-medium transition-colors shadow-sm"><i class="fa-solid fa-plus mr-1"></i> Új cél</button>
                     </div>
-                    <button onclick="openGoalModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors shadow-sm"><i class="fa-solid fa-plus mr-2"></i> Új cél</button>
+                    <div id="goals-list" class="grid grid-cols-1 lg:grid-cols-2 gap-6"></div>
+                    <details id="goals-archive-wrap" class="hidden mt-6 border-t border-slate-100 pt-4">
+                        <summary class="cursor-pointer text-sm font-semibold text-slate-500 hover:text-slate-700"><i class="fa-solid fa-box-archive mr-1"></i> Archivált célok (<span id="goals-archive-count">0</span>)</summary>
+                        <div id="goals-archive" class="mt-3 space-y-2"></div>
+                    </details>
                 </div>
-                <div id="goals-list" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <!-- Populated by JS -->
+
+                <!-- Várható bevételek -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
+                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-hourglass-half text-indigo-500"></i> Várható bevételek</h3>
+                        <button onclick="openExpectedModal()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-emerald-500"></i> Várható bevétel</button>
+                    </div>
+                    <p class="text-sm text-slate-500 mb-4">Még nem érkezett meg, ezért nem számít bele az egyenlegbe. Ha megjött, nyomd meg a <i class="fa-solid fa-check text-emerald-600"></i> gombot: rendes bevétel lesz belőle.</p>
+                    <div id="expected-summary" class="text-sm text-slate-600 mb-3"></div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <tbody id="expected-list"></tbody>
+                        </table>
+                    </div>
                 </div>
+
+                <!-- Várható kiadások -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
+                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-file-invoice-dollar text-red-400"></i> Várható kiadások</h3>
+                        <button onclick="openExpectedModal(null, 'expense')" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-red-400"></i> Várható kiadás</button>
+                    </div>
+                    <p class="text-sm text-slate-500 mb-4">Még nincs kifizetve, ezért nem vonódik le az egyenlegből. Ha kifizetted, nyomd meg a <i class="fa-solid fa-check text-emerald-600"></i> gombot: levonja a számláról.</p>
+                    <div id="cost-summary" class="text-sm text-slate-600 mb-3"></div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <tbody id="cost-list"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Bevételek (lecsukható) -->
+                <details class="group bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <summary class="cursor-pointer list-none flex items-center justify-between gap-3 text-lg font-bold text-slate-700">
+                        <span class="flex items-center gap-2"><i class="fa-solid fa-arrow-trend-up text-emerald-500"></i> Bevételek</span>
+                        <i class="fa-solid fa-chevron-down text-slate-400 text-sm transition-transform group-open:rotate-180"></i>
+                    </summary>
+                    <div class="mt-5 space-y-6">
+                        <div class="flex flex-wrap justify-between items-center gap-3">
+                            <p class="text-sm text-slate-500">A rögzített bevételek automatikusan hozzáadódnak a kiválasztott számla egyenlegéhez.</p>
+                            <button onclick="openIncomeModal()" class="bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2 rounded-xl text-sm font-medium transition-colors shadow-sm"><i class="fa-solid fa-plus mr-1"></i> Új bevétel</button>
+                        </div>
+                    <div id="income-summary" class="grid grid-cols-1 md:grid-cols-3 gap-6"></div>
+                    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                        <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-calendar text-indigo-500"></i> Havi bontás</h3>
+                        <div id="income-months" class="text-sm"></div>
+                    </div>
+                    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                        <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-list text-indigo-500"></i> Összes bevétel</h3>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="text-slate-400 text-sm uppercase tracking-wide border-b border-slate-100">
+                                        <th class="py-3 px-3 font-semibold">Dátum</th>
+                                        <th class="py-3 px-3 font-semibold">Kategória</th>
+                                        <th class="py-3 px-3 font-semibold">Számla</th>
+                                        <th class="py-3 px-3 font-semibold">Megjegyzés</th>
+                                        <th class="py-3 px-3 font-semibold text-right">Összeg</th>
+                                        <th class="py-3 px-3 w-12"></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="income-list"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    </div>
+                </details>
+
+                <!-- Kifizetett kiadások (lecsukható) -->
+                <details class="group bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <summary class="cursor-pointer list-none flex items-center justify-between gap-3 text-lg font-bold text-slate-700">
+                        <span class="flex items-center gap-2"><i class="fa-solid fa-receipt text-red-400"></i> Kifizetett kiadások</span>
+                        <i class="fa-solid fa-chevron-down text-slate-400 text-sm transition-transform group-open:rotate-180"></i>
+                    </summary>
+                    <p class="text-sm text-slate-500 mt-4 mb-3">A várható kiadásokból „Kifizetve” gombbal rögzítettek. Törléskor az összeg visszakerül a számlára.</p>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse"><tbody id="expense-list"></tbody></table>
+                    </div>
+                </details>
             </div>
 
             <!-- Settings View -->
@@ -339,51 +422,6 @@
             </div>
 
             <!-- Income View -->
-            <div id="view-income" class="hidden space-y-6">
-                <div class="flex justify-between items-center mb-4">
-                    <div>
-                        <h2 class="text-2xl font-bold text-slate-800">Bevételek</h2>
-                        <p class="text-slate-500 mt-1">A rögzített bevételek automatikusan hozzáadódnak a kiválasztott számla egyenlegéhez.</p>
-                    </div>
-                    <button onclick="openIncomeModal()" class="bg-emerald-500 hover:bg-emerald-600 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors shadow-sm"><i class="fa-solid fa-plus mr-2"></i> Új bevétel</button>
-                </div>
-                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-hourglass-half text-indigo-500"></i> Várható bevételek</h3>
-                        <button onclick="openExpectedModal()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-emerald-500"></i> Várható bevétel</button>
-                    </div>
-                    <p class="text-sm text-slate-500 mb-4">Még nem érkezett meg, ezért nem számít bele az egyenlegbe. Ha megjött, nyomd meg a <i class="fa-solid fa-check text-emerald-600"></i> gombot: rendes bevétel lesz belőle.</p>
-                    <div id="expected-summary" class="text-sm text-slate-600 mb-3"></div>
-                    <div class="overflow-x-auto">
-                        <table class="w-full text-left border-collapse">
-                            <tbody id="expected-list"></tbody>
-                        </table>
-                    </div>
-                </div>
-                <div id="income-summary" class="grid grid-cols-1 md:grid-cols-3 gap-6"></div>
-                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                    <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-calendar text-indigo-500"></i> Havi bontás</h3>
-                    <div id="income-months" class="text-sm"></div>
-                </div>
-                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                    <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-list text-indigo-500"></i> Összes bevétel</h3>
-                    <div class="overflow-x-auto">
-                        <table class="w-full text-left border-collapse">
-                            <thead>
-                                <tr class="text-slate-400 text-sm uppercase tracking-wide border-b border-slate-100">
-                                    <th class="py-3 px-3 font-semibold">Dátum</th>
-                                    <th class="py-3 px-3 font-semibold">Kategória</th>
-                                    <th class="py-3 px-3 font-semibold">Számla</th>
-                                    <th class="py-3 px-3 font-semibold">Megjegyzés</th>
-                                    <th class="py-3 px-3 font-semibold text-right">Összeg</th>
-                                    <th class="py-3 px-3 w-12"></th>
-                                </tr>
-                            </thead>
-                            <tbody id="income-list"></tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
 
         </div>
     </main>
@@ -674,6 +712,7 @@
             <h3 class="text-2xl font-bold text-slate-800 mb-6" id="expected-modal-title">Várható bevétel</h3>
             <form id="expected-form" onsubmit="saveExpected(event)">
                 <input type="hidden" id="expected-id">
+                <input type="hidden" id="expected-kind" value="income">
                 <div class="mb-5">
                     <label class="block text-sm font-semibold text-slate-600 mb-2">Összeg</label>
                     <div class="flex gap-3 items-center">
@@ -682,7 +721,7 @@
                     </div>
                 </div>
                 <div class="mb-5">
-                    <label class="block text-sm font-semibold text-slate-600 mb-2">Melyik számlára érkezik?</label>
+                    <label class="block text-sm font-semibold text-slate-600 mb-2" id="expected-account-label">Melyik számlára érkezik?</label>
                     <select id="expected-account" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all" onchange="updateExpectedCurrency()"></select>
                 </div>
                 <div class="mb-5 flex gap-4">
@@ -715,7 +754,7 @@
                 </div>
                 <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-slate-100">
                     <button type="button" onclick="toggleModal('expectedModal')" class="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors">Mégsem</button>
-                    <button type="submit" class="px-5 py-2.5 bg-emerald-500 text-white font-medium rounded-xl hover:bg-emerald-600 transition-colors shadow-sm">Mentés</button>
+                    <button type="submit" class="px-5 py-2.5 bg-indigo-600 text-white font-medium rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">Mentés</button>
                 </div>
             </form>
         </div>

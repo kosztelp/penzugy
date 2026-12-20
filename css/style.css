@@ -10,3 +10,6 @@ canvas {
 
 /* Képernyőzár: háttérbe kerüléskor / zároláskor semmi ne látsszon a zárképernyőn kívül */
 body.pk-privacy > :not(#lockModal) { visibility: hidden !important; }
+
+/* Lecsukható részek: a böngésző saját nyila helyett saját ikon */
+summary.list-none::-webkit-details-marker { display: none; }

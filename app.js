@@ -7,6 +7,8 @@ let incomes = [];
 let institutions = [];
 let transfersLog = [];
 let expectedList = [];
+let expensesLog = [];
+let expenseCategories = ['Egyéb'];
 let wealthParts = { befektetes: 0, persely: 0, folyopenz: 0 };
 let incomeCategories = ['Fizetés', 'Egyéb'];
 let currencies = ['HUF', 'EUR', 'USD'];
@@ -129,6 +131,7 @@ async function init() {
         const cfg = await api('/api/config');
         currencies = cfg.currencies;
         if (cfg.income_categories) incomeCategories = cfg.income_categories;
+        if (cfg.expense_categories) expenseCategories = cfg.expense_categories;
         fillCurrencySelects();
     } catch (e) {
         showToast(e.message, 'error');
@@ -381,7 +384,10 @@ async function fetchData(refreshPrices = false) {
                 return [];
             })
         ]);
-        expectedList = await api('/api/expected').catch(() => []);
+        [expectedList, expensesLog] = await Promise.all([
+            api('/api/expected').catch(() => []),
+            api('/api/expenses').catch(() => [])
+        ]);
     } catch (e) {
         showToast(e.message, 'error');
         return;
@@ -392,6 +398,7 @@ async function fetchData(refreshPrices = false) {
     renderGoals();
     renderIncome();
     renderExpected();
+    renderExpenses();
     renderTransfers();
     renderRatesInfo();
     renderTokenWarning();
@@ -975,16 +982,71 @@ function readStages() {
     })).filter(st => st.name || st.amount);
 }
 
+function renderGoalArchive() {
+    const wrap = document.getElementById('goals-archive-wrap');
+    const el = document.getElementById('goals-archive');
+    const arch = goals.filter(g => g.archived).sort((a, b) => b.archived.localeCompare(a.archived));
+    wrap.classList.toggle('hidden', !arch.length);
+    document.getElementById('goals-archive-count').textContent = arch.length;
+    el.innerHTML = arch.map(g => {
+        const amt = g.archived_amount;
+        const pct = amt != null && g.target_amount > 0 ? Math.round(amt / g.target_amount * 100) : null;
+        const reached = pct !== null && pct >= 100;
+        return `<div class="flex flex-wrap items-center gap-3 border border-slate-100 rounded-xl p-3 text-sm">
+            <span>${reached ? '<i class="fa-solid fa-circle-check text-emerald-500"></i>' : '<i class="fa-solid fa-hourglass-end text-slate-400"></i>'}</span>
+            <div class="flex-1 min-w-0">
+                <div class="font-semibold text-slate-700">${esc(g.name)}</div>
+                <div class="text-xs text-slate-400">Archiválva: ${esc(fmtDateHu(g.archived))} · ${reached ? 'teljesült' : 'nem teljesült'}${(g.stages || []).length ? ` · ${g.stages.length} szakasz` : ''}</div>
+            </div>
+            <div class="text-right whitespace-nowrap">
+                <div class="font-semibold text-slate-700">${amt != null ? formatMoney(amt, g.currency) : '–'} / ${formatMoney(g.target_amount, g.currency)}</div>
+                ${pct !== null ? `<div class="text-xs text-slate-400">${pct}%</div>` : ''}
+            </div>
+            <div class="flex gap-1">
+                <button onclick="unarchiveGoal(${g.id})" class="text-slate-400 hover:text-indigo-600 p-1" title="Visszaállítás az aktív célok közé"><i class="fa-solid fa-rotate-left"></i></button>
+                <button onclick="deleteGoal(${g.id})" class="text-slate-400 hover:text-red-500 p-1" title="Végleges törlés"><i class="fa-solid fa-trash"></i></button>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+async function archiveGoal(id) {
+    const g = goals.find(x => x.id === id);
+    if (!g || !confirm(`Archiválod ezt a célt: ${g.name}? Később az „Archivált célok” között visszanézheted vagy visszaállíthatod.`)) return;
+    try {
+        await api('/api/goals/' + id, jsonOptions('PATCH', { archived: true, archived_amount: goalCurrentAmount(g) }));
+        showToast('Cél archiválva');
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+    fetchData();
+}
+
+async function unarchiveGoal(id) {
+    try {
+        await api('/api/goals/' + id, jsonOptions('PATCH', { archived: false }));
+        showToast('Cél visszaállítva');
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+    fetchData();
+}
+
 function renderGoals() {
     const list = document.getElementById('goals-list');
     list.innerHTML = '';
 
+    renderGoalArchive();
     if (goals.length === 0) {
         list.innerHTML = '<p class="text-center text-slate-500 col-span-full py-8">Még nincsenek kitűzött célok.</p>';
         return;
     }
-
-    goals.forEach(goal => {
+    const active = goals.filter(g => !g.archived);
+    if (active.length === 0) {
+        list.innerHTML = '<p class="text-center text-slate-500 col-span-full py-8">Nincs aktív cél.</p>';
+        return;
+    }
+    active.forEach(goal => {
         const currentAmt = goalCurrentAmount(goal);
         const known = currentAmt !== null;
         const percent = known && goal.target_amount > 0
@@ -1020,6 +1082,8 @@ function renderGoals() {
                     ${goal.track_total_wealth ? '<span class="inline-block mt-2 bg-indigo-50 text-indigo-600 text-xs font-bold px-2 py-1 rounded">Teljes Vagyon követése</span>' : ''}
                 </div>
                 <div class="flex gap-2">
+                    ${(known && currentAmt >= goal.target_amount) || (left !== null && left <= 0)
+                        ? `<button onclick="archiveGoal(${goal.id})" class="text-slate-400 hover:text-indigo-600 transition-colors p-2" title="Archiválás (teljesült vagy lejárt)"><i class="fa-solid fa-box-archive"></i></button>` : ''}
                     <button onclick="openGoalModal(${goal.id})" class="text-slate-400 hover:text-indigo-600 transition-colors p-2" title="Szerkesztés"><i class="fa-solid fa-pen"></i></button>
                     <button onclick="deleteGoal(${goal.id})" class="text-slate-400 hover:text-red-500 transition-colors p-2" title="Törlés"><i class="fa-solid fa-trash"></i></button>
                 </div>
@@ -1051,7 +1115,7 @@ function toggleSidebar() {
 }
 
 function switchTab(tab) {
-    ['dashboard', 'accounts', 'goals', 'income', 'settings'].forEach(t => {
+    ['dashboard', 'accounts', 'goals', 'settings'].forEach(t => {
         document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
         const nav = document.getElementById(`nav-${t}`);
         nav.classList.toggle('bg-indigo-600', t === tab);
@@ -1558,19 +1622,22 @@ function expectedOccurrences(e, untilIso) {
     return out;
 }
 
-// Várható bevétel HUF-ban a megadott napig (a kihagyott alszámlákra érkezőket nem számolja)
-function expectedUntil(untilIso) {
-    let sum = 0, count = 0;
+// Várható bevételek és kiadások HUF-ban a megadott napig (a kihagyott alszámlákat nem számolja).
+// sum = bevétel − kiadás
+function expectedUntil(untilIso, kind = null) {
+    let inc = 0, exp = 0, count = 0;
     expectedList.forEach(e => {
+        if (kind && e.kind !== kind) return;
         const acc = accounts.find(a => a.id === e.account_id);
         if (!acc || acc.exclude_total) return;
         const n = expectedOccurrences(e, untilIso).length;
         if (!n) return;
         const h = convertToHUF(e.amount, acc.currency);
         if (h === null) return;
-        sum += h * n; count += n;
+        if (e.kind === 'expense') exp += h * n; else inc += h * n;
+        count += n;
     });
-    return { sum, count };
+    return { sum: inc - exp, inc, exp, count };
 }
 
 function repeatText(e) {
@@ -1579,31 +1646,41 @@ function repeatText(e) {
 }
 
 function renderExpected() {
-    const list = document.getElementById('expected-list');
-    const summary = document.getElementById('expected-summary');
+    renderExpectedKind('income', 'expected-list', 'expected-summary');
+    renderExpectedKind('expense', 'cost-list', 'cost-summary');
+}
+
+function renderExpectedKind(kind, listId, summaryId) {
+    const list = document.getElementById(listId);
+    const summary = document.getElementById(summaryId);
     if (!list) return;
     list.innerHTML = '';
+    const isExp = kind === 'expense';
+    const items = expectedList.filter(e => e.kind === kind);
     const today = localISODate();
     const in30 = localISODate(new Date(Date.now() + 30 * 86400000));
-    if (!expectedList.length) {
+    if (!items.length) {
         summary.textContent = '';
-        list.innerHTML = '<tr><td class="text-center py-4 text-slate-500 text-sm">Nincs várható bevétel. Pl. fizetés, ösztöndíj, visszatérítés.</td></tr>';
+        list.innerHTML = `<tr><td class="text-center py-4 text-slate-500 text-sm">${isExp
+            ? 'Nincs várható kiadás. Pl. albérlet, tandíj, biztosítás, előfizetés.'
+            : 'Nincs várható bevétel. Pl. fizetés, ösztöndíj, visszatérítés.'}</td></tr>`;
         return;
     }
-    const s30 = expectedUntil(in30);
-    summary.innerHTML = `Várható a következő 30 napban: <b class="text-emerald-600">${formatMoney(s30.sum, 'HUF')}</b> (${s30.count} tétel)`;
-    expectedList.forEach(e => {
+    const s30 = expectedUntil(in30, kind);
+    const v30 = isExp ? s30.exp : s30.inc;
+    summary.innerHTML = `Várható a következő 30 napban: <b class="${isExp ? 'text-red-500' : 'text-emerald-600'}">${formatMoney(v30, 'HUF')}</b> (${s30.count} tétel)`;
+    items.forEach(e => {
         const overdue = e.date < today;
         const tr = document.createElement('tr');
         tr.className = 'border-b border-slate-50 text-sm';
         tr.innerHTML = `
-            <td class="py-3 px-3 whitespace-nowrap ${overdue ? 'text-amber-600 font-semibold' : 'text-slate-600'}">${esc(e.date)}${overdue ? '<br><span class="text-xs font-normal">lejárt – megjött?</span>' : ''}</td>
-            <td class="py-3 px-3"><span class="bg-emerald-50 text-emerald-700 px-2 py-1 rounded-md text-xs font-semibold">${esc(e.category)}</span>
+            <td class="py-3 px-3 whitespace-nowrap ${overdue ? 'text-amber-600 font-semibold' : 'text-slate-600'}">${esc(e.date)}${overdue ? `<br><span class="text-xs font-normal">${isExp ? 'lejárt – kifizetted?' : 'lejárt – megjött?'}</span>` : ''}</td>
+            <td class="py-3 px-3"><span class="${isExp ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'} px-2 py-1 rounded-md text-xs font-semibold">${esc(e.category)}</span>
                 <div class="text-xs text-slate-400 mt-1">${esc(repeatText(e))}</div></td>
             <td class="py-3 px-3 text-slate-600">${esc(e.account_label)}${e.note ? `<div class="text-xs text-slate-400">${esc(e.note)}</div>` : ''}</td>
-            <td class="py-3 px-3 text-right font-semibold text-emerald-600 whitespace-nowrap">+${e.currency ? formatMoney(e.amount, e.currency) : e.amount}</td>
+            <td class="py-3 px-3 text-right font-semibold ${isExp ? 'text-red-500' : 'text-emerald-600'} whitespace-nowrap">${isExp ? '−' : '+'}${e.currency ? formatMoney(e.amount, e.currency) : e.amount}</td>
             <td class="py-3 px-3 text-right whitespace-nowrap">
-                <button onclick="receiveExpected(${e.id})" class="text-emerald-600 hover:text-emerald-700 p-1" title="Megérkezett"><i class="fa-solid fa-check"></i></button>
+                <button onclick="receiveExpected(${e.id})" class="text-emerald-600 hover:text-emerald-700 p-1" title="${isExp ? 'Kifizetve' : 'Megérkezett'}"><i class="fa-solid fa-check"></i></button>
                 ${e.repeat === 'monthly' ? `<button onclick="skipExpected(${e.id})" class="text-slate-400 hover:text-indigo-500 p-1" title="Ez az alkalom elmarad (a következőre lép)"><i class="fa-solid fa-forward"></i></button>` : ''}
                 <button onclick="openExpectedModal(${e.id})" class="text-slate-400 hover:text-indigo-500 p-1" title="Szerkesztés"><i class="fa-solid fa-pen"></i></button>
                 <button onclick="deleteExpected(${e.id})" class="text-slate-400 hover:text-red-500 p-1" title="Törlés"><i class="fa-solid fa-trash"></i></button>
@@ -1612,21 +1689,55 @@ function renderExpected() {
     });
 }
 
-function openExpectedModal(id = null) {
+function renderExpenses() {
+    const list = document.getElementById('expense-list');
+    if (!list) return;
+    if (!expensesLog.length) {
+        list.innerHTML = '<tr><td class="text-center py-4 text-slate-500 text-sm">Még nincs kifizetett kiadás.</td></tr>';
+        return;
+    }
+    list.innerHTML = expensesLog.map(t => `
+        <tr class="border-b border-slate-50 text-sm">
+            <td class="py-3 px-3 text-slate-600 whitespace-nowrap">${esc(t.date)}</td>
+            <td class="py-3 px-3"><span class="bg-red-50 text-red-600 px-2 py-1 rounded-md text-xs font-semibold">${esc(t.category)}</span></td>
+            <td class="py-3 px-3 text-slate-600">${esc(t.account_label)}${t.note ? `<div class="text-xs text-slate-400">${esc(t.note)}</div>` : ''}</td>
+            <td class="py-3 px-3 text-right font-semibold text-red-500 whitespace-nowrap">−${formatMoney(t.amount, t.currency)}</td>
+            <td class="py-3 px-3 text-center"><button onclick="deleteExpense(${t.id})" class="text-slate-400 hover:text-red-500 p-1" title="Törlés (visszakerül a számlára)"><i class="fa-solid fa-trash"></i></button></td>
+        </tr>`).join('');
+}
+
+async function deleteExpense(id) {
+    const tx = expensesLog.find(t => t.id === id);
+    if (!confirm(`Törlöd ezt a kiadást${tx ? ` (${formatMoney(tx.amount, tx.currency)})` : ''}? Az összeg visszakerül a számla egyenlegére.`)) return;
+    try {
+        const res = await api('/api/expenses/' + id, { method: 'DELETE' });
+        showToast(res.reverted ? 'Kiadás törölve, egyenleg visszaállítva' : 'Kiadás törölve (a számla már nem létezik)');
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+    fetchData();
+}
+
+function openExpectedModal(id = null, kind = 'income') {
     const list = manualAccounts();
     if (list.length === 0) {
         showToast('Előbb vegyél fel egy bankszámlát vagy készpénz tételt', 'warning');
         return;
     }
     const e = id ? expectedList.find(x => x.id === id) : null;
+    if (e) kind = e.kind || 'income';
+    const isExp = kind === 'expense';
     document.getElementById('expected-form').reset();
     document.getElementById('expected-id').value = e ? e.id : '';
-    document.getElementById('expected-modal-title').textContent = e ? 'Várható bevétel szerkesztése' : 'Várható bevétel';
+    document.getElementById('expected-kind').value = kind;
+    const noun = isExp ? 'Várható kiadás' : 'Várható bevétel';
+    document.getElementById('expected-modal-title').textContent = e ? `${noun} szerkesztése` : noun;
+    document.getElementById('expected-account-label').textContent = isExp ? 'Melyik számláról megy?' : 'Melyik számlára érkezik?';
     const select = document.getElementById('expected-account');
     fillGroupedAccountSelect(select, list, a => `${a.description || a.type} (${a.currency})`);
     const cat = document.getElementById('expected-category');
     cat.innerHTML = '';
-    incomeCategories.forEach(c => {
+    (isExp ? expenseCategories : incomeCategories).forEach(c => {
         const opt = document.createElement('option');
         opt.value = c; opt.textContent = c;
         cat.appendChild(opt);
@@ -1657,9 +1768,15 @@ function updateExpectedCurrency() {
 
 function updateExpectedRepeat() {
     const monthly = document.getElementById('expected-repeat').value === 'monthly';
+    const isExp = document.getElementById('expected-kind').value === 'expense';
     document.getElementById('expected-remaining-wrap').classList.toggle('invisible', !monthly);
     document.getElementById('expected-repeat-hint').classList.toggle('hidden', !monthly);
-    document.getElementById('expected-date-label').textContent = monthly ? 'Következő érkezés' : 'Mikor várható?';
+    document.getElementById('expected-date-label').textContent = monthly
+        ? (isExp ? 'Következő esedékesség' : 'Következő érkezés')
+        : (isExp ? 'Mikor esedékes?' : 'Mikor várható?');
+    document.getElementById('expected-repeat-hint').textContent = isExp
+        ? 'Pl. albérlet: havonta, üresen hagyva folyamatos. Pl. részletfizetés: havonta, 6 alkalom.'
+        : 'Pl. ösztöndíj: havonta, 5 alkalom. Üresen hagyva addig ismétlődik, amíg nem törlöd.';
 }
 
 async function saveExpected(ev) {
@@ -1671,6 +1788,7 @@ async function saveExpected(ev) {
         amount: document.getElementById('expected-amount').value,
         category: document.getElementById('expected-category').value,
         date: document.getElementById('expected-date').value,
+        kind: document.getElementById('expected-kind').value,
         repeat,
         remaining: repeat === 'monthly' ? document.getElementById('expected-remaining').value : null,
         note: document.getElementById('expected-note').value.trim()
@@ -1683,18 +1801,22 @@ async function saveExpected(ev) {
         return;
     }
     toggleModal('expectedModal');
-    showToast(id ? 'Várható bevétel frissítve' : 'Várható bevétel felvéve');
+    const noun = body.kind === 'expense' ? 'Várható kiadás' : 'Várható bevétel';
+    showToast(id ? `${noun} frissítve` : `${noun} felvéve`);
     fetchData();
 }
 
 async function receiveExpected(id) {
     const e = expectedList.find(x => x.id === id);
     if (!e) return;
-    const input = prompt(`Megérkezett? Mennyi jött (${e.currency || ''})? A mai nappal rögzítem bevételként.`, String(e.amount));
+    const input = prompt(e.kind === 'expense'
+        ? `Kifizetted? Mennyi volt (${e.currency || ''})? A mai nappal levonom a számláról.`
+        : `Megérkezett? Mennyi jött (${e.currency || ''})? A mai nappal rögzítem bevételként.`, String(e.amount));
     if (input === null) return;
     try {
         const res = await api(`/api/expected/${id}/receive`, jsonOptions('POST', { amount: input.trim() || e.amount, date: localISODate() }));
-        showToast(res.done ? 'Bevétel rögzítve' : `Bevétel rögzítve · következő: ${res.next}`);
+        const what = e.kind === 'expense' ? 'Kiadás rögzítve' : 'Bevétel rögzítve';
+        showToast(res.done ? what : `${what} · következő: ${res.next}`);
     } catch (err) {
         showToast(err.message, 'error');
     }
@@ -1702,7 +1824,7 @@ async function receiveExpected(id) {
 }
 
 async function skipExpected(id) {
-    if (!confirm('Ez az alkalom elmarad? A tétel a következő hónapra lép, bevétel nem rögzül.')) return;
+    if (!confirm('Ez az alkalom elmarad? A tétel a következő hónapra lép, és most semmi nem rögzül.')) return;
     try {
         const res = await api(`/api/expected/${id}/skip`, { method: 'POST' });
         showToast(res.done ? 'Ez volt az utolsó alkalom, a tétel lezárult' : `Következő: ${res.next}`);
@@ -1713,10 +1835,10 @@ async function skipExpected(id) {
 }
 
 async function deleteExpected(id) {
-    if (!confirm('Törlöd ezt a várható bevételt (az összes hátralévő alkalmával)?')) return;
+    if (!confirm('Törlöd ezt a várható tételt (az összes hátralévő alkalmával)?')) return;
     try {
         await api('/api/expected/' + id, { method: 'DELETE' });
-        showToast('Várható bevétel törölve');
+        showToast('Várható tétel törölve');
     } catch (err) {
         showToast(err.message, 'error');
     }
@@ -1751,10 +1873,11 @@ function renderWealthTooltip() {
         const ex = expectedUntil(iso);
         const d = new Date(iso + 'T00:00:00');
         const label = `${months[d.getMonth()]} 10.`;
-        return row(label, `${fmt(total + ex.sum)}${ex.sum ? ` <span class="text-emerald-400 text-xs font-normal">(${sign(ex.sum)})</span>` : ''}`, 'text-emerald-300');
+        const detail = ex.count ? ` <span class="text-xs font-normal ${ex.sum >= 0 ? 'text-emerald-400' : 'text-red-400'}">(${sign(ex.sum)})</span>` : '';
+        return row(label, fmt(total + ex.sum) + detail, 'text-emerald-300');
     }).join('');
     parts.push(section('Várhatóan ennyi lesz', tenthRows +
-        `<p class="text-[11px] text-slate-500 mt-1">A mostani vagyon + a várható bevételek (kiadások nélkül).${expectedList.length ? '' : ' Várható bevételt a Bevételek fülön adhatsz meg.'}</p>`));
+        `<p class="text-[11px] text-slate-500 mt-1">A mostani vagyon + várható bevételek − várható kiadások.${expectedList.length ? '' : ' Ezeket a Tervezés fülön adhatod meg.'}</p>`));
 
     // 2) Változás az előzmények alapján
     const hist = (history || []).filter(h => h && h.date && typeof h.total_huf === 'number');

@@ -20,7 +20,7 @@ Statikus SPA GitHub Pages-en: https://kosztelp.github.io/penzugy/ – nincs szer
   - localStorage kulcsok: `pk_token`, `pk_cfg` (owner `kosztelp`, repo `data`, path `financedata.json`, branch `main`), `pk_token_exp_auto` (a `github-authentication-token-expiration` válaszfejlécből, ha a böngésző látja), `pk_token_exp_manual`.
   - PIN-zár (opcionális, eszközönként): bekapcsolva a token `pk_token` helyett `pk_token_enc`-ben van (PBKDF2-SHA256 600k → AES-GCM), feloldás után csak memóriában. Egyéb kulcsok: `pk_lock_timeout` (mp, alap 60), `pk_lock_fails`, `pk_lock_until` (5 hiba után növekvő várakozás). Zároláskor az app újratölt (`lockNow`); háttérbe kerüléskor `pk-privacy` osztály rejti a tartalmat; 5 perc tétlenség után is zárol. Elfelejtett PIN → kijelentkezés.
   - Fontos függvények: `load`, `reloadPrices`, `triggerPriceUpdate`, `exportJson`, `exportCsv`, `connect` (hibánál visszaállítja a régi tokent/beállítást), `logout`, `tokenInfo`, `setManualExpiry`.
-- `app.js` – UI-logika. Az `api()` a `Store.request`-et hívja, hitelesítési hibánál bejelentkező ablakot nyit. Nézetek, köztük a Beállítások (`view-settings`): token cseréje és lejárata (figyelmeztetés ≤14 napnál), exportok (CSV/JSON), adatrepó megnyitása, kijelentkezés. Mobilon a `switchTab` bezárja az oldalsávot.
+- `app.js` – UI-logika. Az `api()` a `Store.request`-et hívja, hitelesítési hibánál bejelentkező ablakot nyit. Nézetek, köztük a Beállítások (`view-settings`): token cseréje és lejárata (figyelmeztetés ≤14 napnál), exportok (CSV/JSON), adatrepó megnyitása, kijelentkezés. Mobilon a `switchTab` bezárja az oldalsávot. A „Tervezés” fül (`view-goals`) egy helyen mutatja a célokat (archívummal), a várható bevételeket és kiadásokat, alatta lecsukhatóan a Bevételeket és a Kifizetett kiadásokat.
 - `css/tailwind.css` – lefordított Tailwind v3 (3.4.x). `css/style.css` – saját stílusok.
 - `vendor/` – helyben tárolt Chart.js 4 és Font Awesome Free 6 (csak woff2). Nincs CDN.
 - `manifest.webmanifest`, `icons/` – PWA (telefonon „hozzáadás a kezdőképernyőhöz”).
@@ -36,12 +36,14 @@ npx tailwindcss@3 -c tailwind.config.js -i src/tailwind.input.css -o css/tailwin
 ## Az adatrepó (`kosztelp/data`, privát)
 
 - `financedata.json` – a fő adatfájl:
-  `{version, seq{}, institutions[{id,name}], accounts[...], goals[], income[], transfers[], expected[]}`
+  `{version, seq{}, institutions[{id,name}], accounts[...], goals[], income[], transfers[], expected[], expenses[]}`
   - Egy intézmény (bank, pl. Revolut) alatt több alszámla van (`institution_id`).
   - `accounts` mezők: `id, institution_id, type, description, kind (manual|stock|bond), balance (csak manual), currency, is_persely, is_befektetes, ticker, quantity, manual_price, principal, start_date, maturity_date, rates_text, interest_mode, exclude_total` (`exclude_total: true` = szemikonnal kihagyva az összesítésből; csak akkor van jelen, ha igaz).
-  - `expected` (várható bevételek, nem számít az egyenlegbe): `{id, account_id, amount, date (következő alkalom), day, category, note, repeat (none|monthly), remaining (null = folyamatos)}`. Végpontok: `POST expected/:id/receive` (bevétel lesz belőle, ismétlődőnél a következő hónapra lép, a napot megtartva, hónapvégre igazítva), `POST expected/:id/skip`.
+  - `expected` (várható bevételek, nem számít az egyenlegbe): `{id, account_id, amount, date (következő alkalom), day, category, note, kind (income|expense), repeat (none|monthly), remaining (null = folyamatos)}`. Végpontok: `POST expected/:id/receive` (bevételnél bevétel lesz belőle, kiadásnál levonja a számláról és `expenses`-be naplózza; ismétlődőnél a következő hónapra lép, a napot megtartva, hónapvégre igazítva), `POST expected/:id/skip`.
+  - `expenses` – kifizetett várható kiadások naplója (`DELETE expenses/:id` visszaírja az összeget a számlára). Kiadási kategóriák: `EXPENSE_CATEGORIES` a `store.js`-ben.
+  - `goals[].archived` ('YYYY-MM-DD') + `archived_amount`: kézzel archivált (teljesült vagy lejárt) cél, `PATCH goals/:id {archived}`; visszaállítható.
   - `goals[].stages` (opcionális): `[{name, amount, deadline?: 'YYYY-MM'}]` – halmozott mérföldkövek, mindegyik < `target_amount`, összeg szerint rendezve.
-  - A fejléc „Teljes vagyon” tooltipje (`renderWealthTooltip`): várható összeg a következő két hó 10-ére (vagyon + várható bevételek, kiadások nélkül), változás a `history` alapján, megoszlás, kihagyott alszámlák.
+  - A fejléc „Teljes vagyon” tooltipje (`renderWealthTooltip`): várható összeg a következő két hó 10-ére (vagyon + várható bevételek − várható kiadások), változás a `history` alapján, megoszlás, kihagyott alszámlák.
   - Kötvény (FixMÁP/Bónusz jellegű): napi időarányos kamat (tényleges napok / 365), kifizetés vagy tőkésítés (`interest_mode`); febr. 29. → 28-ként kezelve.
 - `prices.json` – `{rates, quotes{ticker:{price,currency,name,updated_at}}, errors, updated_at}`.
 - `history.json` – napi vagyon-pillanatképek (Europe/Budapest dátum).
