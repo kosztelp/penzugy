@@ -955,7 +955,30 @@ function stagesHtml(goal, current) {
             </div>
         </li>`;
     }).join('');
-    return `<div class="mt-4 pt-4 border-t border-slate-100"><h5 class="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1">Szakaszok</h5><ul class="text-sm">${rows}</ul></div>`;
+    // Lecsukható; csukva is látszik, hány szakasz kész és melyik az aktuális. A nyitott állapotot megjegyzi.
+    const doneCount = all.filter(st => current >= st.amount).length;
+    const cur = all.find(st => current < st.amount);
+    const curName = cur ? (cur.final ? goal.name : cur.name) : null;
+    const open = openStageGoals().includes(goal.id);
+    return `<details class="group mt-4 pt-4 border-t border-slate-100" ${open ? 'open' : ''}>
+        <summary onclick="rememberStageToggle(${goal.id}, !this.parentElement.open)" class="cursor-pointer list-none flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Szakaszok <span class="normal-case font-normal">(${doneCount}/${all.length} kész)</span></span>
+            <span class="flex items-center gap-2 text-xs text-slate-500 min-w-0">
+                ${curName ? `<span class="truncate group-open:hidden">most: <b>${esc(curName)}</b></span>` : ''}
+                <i class="fa-solid fa-chevron-down text-slate-400 transition-transform group-open:rotate-180"></i>
+            </span>
+        </summary>
+        <ul class="text-sm mt-1">${rows}</ul>
+    </details>`;
+}
+
+function openStageGoals() {
+    try { return JSON.parse(localStorage.getItem('pk_open_stages') || '[]'); } catch (e) { return []; }
+}
+function rememberStageToggle(id, open) {
+    const set = new Set(openStageGoals());
+    if (open) set.add(id); else set.delete(id);
+    try { localStorage.setItem('pk_open_stages', JSON.stringify([...set])); } catch (e) { /* nem baj */ }
 }
 
 function addStageRow(st = {}) {

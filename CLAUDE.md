@@ -42,7 +42,7 @@ npx tailwindcss@3 -c tailwind.config.js -i src/tailwind.input.css -o css/tailwin
   - `expected` (várható bevételek, nem számít az egyenlegbe): `{id, account_id, amount, date (következő alkalom), day, category, note, kind (income|expense), repeat (none|monthly), remaining (null = folyamatos)}`. Végpontok: `POST expected/:id/receive` (bevételnél bevétel lesz belőle, kiadásnál levonja a számláról és `expenses`-be naplózza; ismétlődőnél a következő hónapra lép, a napot megtartva, hónapvégre igazítva), `POST expected/:id/skip`.
   - `expenses` – kifizetett várható kiadások naplója (`DELETE expenses/:id` visszaírja az összeget a számlára). Kiadási kategóriák: `EXPENSE_CATEGORIES` a `store.js`-ben.
   - `goals[].archived` ('YYYY-MM-DD') + `archived_amount`: kézzel archivált (teljesült vagy lejárt) cél, `PATCH goals/:id {archived}`; visszaállítható.
-  - `goals[].stages` (opcionális): `[{name, amount, deadline?: 'YYYY-MM'}]` – halmozott mérföldkövek, mindegyik < `target_amount`, összeg szerint rendezve.
+  - `goals[].stages` (opcionális): `[{name, amount, deadline?: 'YYYY-MM'}]` – halmozott mérföldkövek, mindegyik < `target_amount`, összeg szerint rendezve. A kártyán lecsukható lista; a nyitott célok azonosítói a `pk_open_stages` localStorage-kulcsban (alapból csukva).
   - A fejléc „Teljes vagyon” tooltipje (`renderWealthTooltip`): várható összeg a következő két hó 10-ére (vagyon + várható bevételek − várható kiadások), változás a `history` alapján, megoszlás, kihagyott alszámlák.
   - Kötvény (FixMÁP/Bónusz jellegű): napi időarányos kamat (tényleges napok / 365), kifizetés vagy tőkésítés (`interest_mode`); febr. 29. → 28-ként kezelve.
 - `prices.json` – `{rates, quotes{ticker:{price,currency,name,updated_at}}, errors, updated_at}`.
