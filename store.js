@@ -1058,7 +1058,21 @@ const Store = (() => {
 
             // ---------------- Vagyontörténet
             case 'GET history': {
-                const list = history.filter(h => h && h.date).slice().sort((a, b) => a.date.localeCompare(b.date));
+                // Ha a napi pontban van alszámlánkénti bontás, abból számoljuk újra, így a szemikonnal
+                // kihagyott alszámlák a múltbeli pontokból is kimaradnak (és visszakapcsolva visszakerülnek).
+                // A bontás nélküli (régebbi) pontok változatlanok.
+                const hidden = new Set(data.accounts.filter(a => a.exclude_total).map(a => String(a.id)));
+                const list = history.filter(h => h && h.date).map(h => {
+                    if (!h.accounts || typeof h.accounts !== 'object') return h;
+                    const t = { date: h.date, total_huf: 0, befektetes_huf: 0, persely_huf: 0, folyopenz_huf: 0, detailed: true };
+                    Object.entries(h.accounts).forEach(([id, v]) => {
+                        if (hidden.has(id) || !v || !Number.isFinite(v.huf)) return;
+                        t.total_huf += v.huf;
+                        const key = `${v.cat}_huf`;
+                        if (key in t) t[key] += v.huf;
+                    });
+                    return t;
+                }).sort((a, b) => a.date.localeCompare(b.date));
                 const { totals, missing } = computeTotals(currentRates().rates);
                 if (!missing.length && data.accounts.length) {
                     const today = { date: todayIso(), total_huf: totals.total, befektetes_huf: totals.befektetes,

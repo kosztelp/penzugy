@@ -46,7 +46,7 @@ npx tailwindcss@3 -c tailwind.config.js -i src/tailwind.input.css -o css/tailwin
   - A fejléc „Teljes vagyon” tooltipje (`renderWealthTooltip`): várható összeg a következő két hó 10-ére (vagyon + várható bevételek − várható kiadások), változás a `history` alapján, megoszlás, kihagyott alszámlák.
   - Kötvény (FixMÁP/Bónusz jellegű): napi időarányos kamat (tényleges napok / 365), kifizetés vagy tőkésítés (`interest_mode`); febr. 29. → 28-ként kezelve.
 - `prices.json` – `{rates, quotes{ticker:{price,currency,name,updated_at}}, errors, updated_at}`.
-- `history.json` – napi vagyon-pillanatképek (Europe/Budapest dátum).
+- `history.json` – napi vagyon-pillanatképek (Europe/Budapest dátum): `{date, total_huf, befektetes_huf, persely_huf, folyopenz_huf, accounts?: {id: {huf, cat}}}`. Az összegek minden alszámlát tartalmaznak; ha van `accounts` bontás (2026-12-20-tól), a `GET history` abból számol újra, és kihagyja az `exclude_total` alszámlákat. A régebbi, bontás nélküli pontok változatlanok.
 - `scripts/update_prices.py` + `.github/workflows/arfolyam.yml` – GitHub Action, naponta (`cron: '47 21 * * *'`) és kézi indításra (`workflow_dispatch`). Árfolyamok: open.er-api; részvényárak: Yahoo chart végpont (GBp → GBP). `arfolyam-bot` néven commitol.
   - Az app frissítés gombja ezt a workflow-t indítja, ehhez a tokennek „Actions: Read and write” jog kell (a „Contents: Read and write” mellett).
 - A `data` repóba egy másik projekt is ír (`workout-tracker/`, `strava.yml`, `scripts/strava_send.py`). Ezekhez ne nyúlj.
