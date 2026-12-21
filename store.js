@@ -46,21 +46,26 @@ const Store = (() => {
         storageSet('pk_cfg', JSON.stringify({ owner: c.owner, repo: c.repo, path: c.path, branch: c.branch }));
     }
 
-    // ------------------------------------------------------------ Képernyőzár (PIN)
-    // Ha be van kapcsolva, a token nem sima szövegként van a localStorage-ban, hanem
-    // a PIN-ből származtatott kulccsal (PBKDF2-SHA256 → AES-GCM) titkosítva ('pk_token_enc').
-    // Feloldás után a token és a kulcs csak a memóriában van; zároláskor az app újratölt.
+    // ------------------------------------------------------------ Képernyőzár (PIN, Face ID)
+    // Ha be van kapcsolva, a token nem sima szövegként van a localStorage-ban: egy véletlen
+    // adatkulcs (DEK) titkosítja ('pk_token_enc', v2). A DEK-et a PIN-ből származtatott kulcs
+    // (PBKDF2-SHA256 → AES-GCM) nyitja, és opcionálisan egy passkey PRF-kimenete is
+    // (Face ID / ujjlenyomat, 'pk_token_bio'). Feloldás után minden csak a memóriában van;
+    // zároláskor az app újratölt. A v1 rekordot (a PIN-kulcs közvetlenül titkosította a
+    // tokent) az első PIN-es feloldás v2-re alakítja.
     const PIN_ITER = 600000;
     const PIN_MIN = 6;
     let memToken = null;   // feloldott token
-    let pinKey = null;     // PIN-ből származtatott, nem exportálható AES-kulcs
-    let pinSalt = null;
+    let dekRaw = null;     // feloldott adatkulcs (32 bájt)
     const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
     const unb64 = str => Uint8Array.from(atob(str), ch => ch.charCodeAt(0));
-    function lockRecord() {
-        try { return JSON.parse(storageGet('pk_token_enc') || 'null'); } catch (e) { return null; }
+    function readJson(k) {
+        try { return JSON.parse(storageGet(k) || 'null'); } catch (e) { return null; }
     }
+    const lockRecord = () => readJson('pk_token_enc');
+    const bioRecord = () => readJson('pk_token_bio');
     const pinEnabled = () => !!lockRecord();
+    const bioEnabled = () => pinEnabled() && !!bioRecord();
     const isLocked = () => pinEnabled() && memToken === null;
     const token = () => pinEnabled() ? memToken : storageGet('pk_token');
 
@@ -72,16 +77,36 @@ const Store = (() => {
         return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' },
             base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
     }
-    async function encryptToken(t) {
+    const aesKey = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    async function seal(key, bytes) {
         const iv = crypto.getRandomValues(new Uint8Array(12));
-        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, pinKey, new TextEncoder().encode(t));
-        return storageSet('pk_token_enc', JSON.stringify({ v: 1, iter: PIN_ITER, salt: b64(pinSalt), iv: b64(iv), ct: b64(ct) }));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes);
+        return { iv: b64(iv), ct: b64(ct) };
     }
-    // Token mentése: PIN mellett titkosítva, egyébként a régi módon
+    async function unseal(key, box) {
+        return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, key, unb64(box.ct)));
+    }
+    async function sealToken(t) {
+        return seal(await aesKey(dekRaw), new TextEncoder().encode(t));
+    }
+    async function openToken(rec) {
+        return new TextDecoder().decode(await unseal(await aesKey(dekRaw), rec));
+    }
+    // Új v2 rekord a PIN-hez (a meglévő DEK-et megtartja, így a Face ID érvényes marad)
+    async function writePinRecord(pin, t) {
+        if (!dekRaw) dekRaw = crypto.getRandomValues(new Uint8Array(32));
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const kp = await seal(await deriveKey(pin, salt, PIN_ITER), dekRaw);
+        const tk = await sealToken(t);
+        return storageSet('pk_token_enc', JSON.stringify({ v: 2, iter: PIN_ITER, salt: b64(salt), kp, iv: tk.iv, ct: tk.ct }));
+    }
+    // Token mentése: zár mellett titkosítva, egyébként a régi módon
     async function storeToken(t) {
         if (!pinEnabled()) return storageSet('pk_token', t);
-        if (!pinKey) fail('Előbb oldd fel a zárat.', 401);
-        if (!(await encryptToken(t))) return false;
+        const rec = lockRecord();
+        if (!dekRaw || rec.v !== 2) fail('Előbb oldd fel a zárat.', 401);
+        const tk = await sealToken(t);
+        if (!storageSet('pk_token_enc', JSON.stringify({ ...rec, iv: tk.iv, ct: tk.ct }))) return false;
         memToken = t;
         return true;
     }
@@ -90,27 +115,41 @@ const Store = (() => {
         const until = Number(storageGet('pk_lock_until') || 0);
         return Math.max(0, until - Date.now());
     }
+    function countFail() {
+        // 5 hibás próbálkozás után egyre hosszabb várakozás (30 mp, 1 perc, 2 perc … legfeljebb 1 óra)
+        const fails = Number(storageGet('pk_lock_fails') || 0) + 1;
+        storageSet('pk_lock_fails', String(fails));
+        if (fails >= 5) storageSet('pk_lock_until', String(Date.now() + Math.min(3600, 30 * 2 ** (fails - 5)) * 1000));
+    }
+    function unlocked(t) {
+        memToken = t;
+        storageSet('pk_lock_fails', null);
+        storageSet('pk_lock_until', null);
+    }
     async function unlock(pin) {
         checkCrypto();
         const rec = lockRecord();
         if (!rec) return;
         const wait = lockWait();
         if (wait) fail(`Túl sok hibás próbálkozás. Várj még ${Math.ceil(wait / 1000)} másodpercet.`, 429);
-        const salt = unb64(rec.salt);
-        const key = await deriveKey(pin || '', salt, rec.iter || PIN_ITER);
+        const key = await deriveKey(pin || '', unb64(rec.salt), rec.iter || PIN_ITER);
+        let t;
         try {
-            const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(rec.iv) }, key, unb64(rec.ct));
-            memToken = new TextDecoder().decode(pt);
-            pinKey = key; pinSalt = salt;
-            storageSet('pk_lock_fails', null);
-            storageSet('pk_lock_until', null);
+            if (rec.v === 2) {
+                dekRaw = await unseal(key, rec.kp);
+                t = await openToken(rec);
+            } else {
+                t = new TextDecoder().decode(await unseal(key, rec));
+            }
         } catch (e) {
-            // 5 hibás próbálkozás után egyre hosszabb várakozás (30 mp, 1 perc, 2 perc … legfeljebb 1 óra)
-            const fails = Number(storageGet('pk_lock_fails') || 0) + 1;
-            storageSet('pk_lock_fails', String(fails));
-            if (fails >= 5) storageSet('pk_lock_until', String(Date.now() + Math.min(3600, 30 * 2 ** (fails - 5)) * 1000));
+            countFail();
             fail('Hibás PIN.', 400);
         }
+        if (rec.v !== 2) {
+            dekRaw = null;
+            await writePinRecord(pin, t);
+        }
+        unlocked(t);
     }
     // PIN bekapcsolása vagy cseréje (csak feloldott állapotban)
     async function setPin(pin) {
@@ -118,9 +157,7 @@ const Store = (() => {
         if (!pin || pin.length < PIN_MIN) fail(`A PIN legalább ${PIN_MIN} karakter legyen.`, 400);
         const t = token();
         if (!t) fail('Nincs token ezen az eszközön.', 400);
-        pinSalt = crypto.getRandomValues(new Uint8Array(16));
-        pinKey = await deriveKey(pin, pinSalt, PIN_ITER);
-        if (!(await encryptToken(t))) fail('A böngésző nem engedi az adatok tárolását.', 400);
+        if (!(await writePinRecord(pin, t))) fail('A böngésző nem engedi az adatok tárolását.', 400);
         memToken = t;
         storageSet('pk_token', null);
     }
@@ -136,14 +173,98 @@ const Store = (() => {
         if (!memToken) fail('Nincs token ezen az eszközön.', 400);
         if (!storageSet('pk_token', memToken)) fail('A böngésző nem engedi az adatok tárolását.', 400);
         storageSet('pk_token_enc', null);
-        pinKey = null; pinSalt = null; memToken = null;
+        storageSet('pk_token_bio', null);
+        dekRaw = null; memToken = null;
     }
     async function changePin(currentPin, newPin) {
         await verifyPin(currentPin);
         await setPin(newPin);
     }
+
+    // ---- Face ID / ujjlenyomat (WebAuthn passkey + PRF kiegészítés)
+    // A passkey PRF-kimenete (32 bájt, csak biometrikus azonosítás után adja ki az eszköz)
+    // HKDF-fel AES-kulccsá alakítva titkosítja a DEK-et. Nincs szerver, a challenge véletlen:
+    // a védelem a PRF-titkon alapul, nem az aláírás ellenőrzésén.
+    async function bioAvailable() {
+        try {
+            return !!(window.PublicKeyCredential && crypto.subtle &&
+                await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+        } catch (e) { return false; }
+    }
+    async function prfKey(out) {
+        const base = await crypto.subtle.importKey('raw', out, 'HKDF', false, ['deriveKey']);
+        return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: new TextEncoder().encode('pk-bio-v1') },
+            base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    }
+    function webauthnError(e) {
+        if (e && e.name === 'NotAllowedError') fail('A Face ID-s azonosítás megszakadt vagy nem sikerült.', 400);
+        if (e && e.status) throw e;
+        fail('Face ID hiba: ' + ((e && e.message) || e), 400);
+    }
+    async function prfGet(credId, prfSalt) {
+        let cred;
+        try {
+            cred = await navigator.credentials.get({ publicKey: {
+                challenge: crypto.getRandomValues(new Uint8Array(32)),
+                allowCredentials: [{ type: 'public-key', id: credId }],
+                userVerification: 'required',
+                timeout: 60000,
+                extensions: { prf: { eval: { first: prfSalt } } },
+            } });
+        } catch (e) { webauthnError(e); }
+        const r = cred && cred.getClientExtensionResults().prf;
+        const out = r && r.results && r.results.first;
+        if (!out) fail('Ez az eszköz vagy böngésző nem adja ki a Face ID-hez szükséges kulcsot (PRF). Használd a PIN-t.', 400);
+        return out;
+    }
+    async function enableBio() {
+        checkCrypto();
+        if (!pinEnabled()) fail('Előbb kapcsold be a PIN-t.', 400);
+        if (!dekRaw || lockRecord().v !== 2) fail('Előbb oldd fel a zárat.', 401);
+        if (!(await bioAvailable())) fail('Ezen az eszközön nem érhető el Face ID / ujjlenyomat a böngészőben.', 400);
+        const prfSalt = crypto.getRandomValues(new Uint8Array(32));
+        let cred;
+        try {
+            cred = await navigator.credentials.create({ publicKey: {
+                rp: { name: 'Pénzügyi Követő' },
+                user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Pénzügyi Követő', displayName: 'Pénzügyi Követő' },
+                challenge: crypto.getRandomValues(new Uint8Array(32)),
+                pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+                authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
+                timeout: 60000,
+                extensions: { prf: { eval: { first: prfSalt } } },
+            } });
+        } catch (e) { webauthnError(e); }
+        const r = cred.getClientExtensionResults().prf;
+        if (!r || r.enabled === false) fail('Ez az eszköz vagy böngésző nem támogatja a Face ID-s titkosítást (PRF). A PIN továbbra is működik.', 400);
+        const credId = new Uint8Array(cred.rawId);
+        // Létrehozáskor nem minden böngésző adja vissza a PRF-kimenetet: ilyenkor még egy azonosítás kell
+        const out = (r.results && r.results.first) || await prfGet(credId, prfSalt);
+        const box = await seal(await prfKey(out), dekRaw);
+        if (!storageSet('pk_token_bio', JSON.stringify({ v: 1, cred: b64(credId), prf: b64(prfSalt), iv: box.iv, ct: box.ct }))) {
+            fail('A böngésző nem engedi az adatok tárolását.', 400);
+        }
+    }
+    async function unlockBio() {
+        checkCrypto();
+        const rec = lockRecord(), bio = bioRecord();
+        if (!rec || !bio) fail('A Face ID nincs bekapcsolva.', 400);
+        if (rec.v !== 2) fail('Először egyszer oldd fel PIN-nel.', 400);
+        const out = await prfGet(unb64(bio.cred), unb64(bio.prf));
+        let t;
+        try {
+            dekRaw = await unseal(await prfKey(out), bio);
+            t = await openToken(rec);
+        } catch (e) {
+            dekRaw = null;
+            fail('A Face ID-s kulcs nem nyitja a zárat. Oldd fel PIN-nel, és kapcsold be újra a Face ID-t.', 400);
+        }
+        unlocked(t);
+    }
+    function disableBio() { storageSet('pk_token_bio', null); }
+
     function lock() {
-        memToken = null;
+        memToken = null; dekRaw = null;
         data = null; sha = null;
     }
     // Hány másodperc háttérben töltött idő után zároljon (0 = azonnal)
@@ -1158,8 +1279,8 @@ const Store = (() => {
         storageSet('pk_token', null);
         storageSet('pk_token_exp_auto', null);
         storageSet('pk_token_exp_manual', null);
-        ['pk_token_enc', 'pk_lock_fails', 'pk_lock_until', 'pk_lock_timeout'].forEach(k => storageSet(k, null));
-        memToken = null; pinKey = null; pinSalt = null;
+        ['pk_token_enc', 'pk_token_bio', 'pk_lock_fails', 'pk_lock_until', 'pk_lock_timeout'].forEach(k => storageSet(k, null));
+        memToken = null; dekRaw = null;
         data = null; sha = null;
     }
 
@@ -1167,6 +1288,7 @@ const Store = (() => {
         request, load, reloadPrices, triggerPriceUpdate, exportJson, exportCsv,
         connect, logout, hasToken, config, tokenInfo, setManualExpiry,
         pinEnabled, isLocked, unlock, setPin, changePin, removePin, lock, lockTimeout, setLockTimeout,
+        bioAvailable, bioEnabled, enableBio, unlockBio, disableBio,
         pinMin: PIN_MIN,
         dataUrl: () => {
             const c = config();

@@ -153,7 +153,32 @@ function showLock() {
     document.getElementById('unlock-error').classList.add('hidden');
     const input = document.getElementById('unlock-pin');
     input.value = '';
-    setTimeout(() => input.focus(), 50);
+    const bio = Store.bioEnabled();
+    document.getElementById('unlock-bio').classList.toggle('hidden', !bio);
+    // Face ID-nél rögtön megpróbálja (ha a böngésző gombnyomás nélkül nem engedi, marad a gomb)
+    if (bio) unlockWithBio(true);
+    else setTimeout(() => input.focus(), 50);
+}
+
+let bioBusy = false;
+async function unlockWithBio(silent) {
+    if (bioBusy) return;
+    bioBusy = true;
+    const err = document.getElementById('unlock-error');
+    err.classList.add('hidden');
+    try {
+        await Store.unlockBio();
+        document.getElementById('lockModal').classList.add('hidden');
+        lastActivity = Date.now();
+        init();
+    } catch (ex) {
+        if (!silent) {
+            err.textContent = ex.message;
+            err.classList.remove('hidden');
+        }
+    } finally {
+        bioBusy = false;
+    }
 }
 
 async function submitUnlock(e) {
@@ -228,6 +253,42 @@ function renderLockSettings() {
     document.getElementById('lock-on').classList.toggle('hidden', !on);
     document.getElementById('lock-off').classList.toggle('hidden', on);
     document.getElementById('lock-timeout').value = String(Store.lockTimeout());
+    if (on) renderBioSettings();
+}
+
+async function renderBioSettings() {
+    const status = document.getElementById('bio-status');
+    const enabled = Store.bioEnabled();
+    const available = enabled || await Store.bioAvailable();
+    status.innerHTML = enabled
+        ? '<span class="text-emerald-700 font-semibold"><i class="fa-solid fa-circle-check mr-1"></i>Bekapcsolva ezen az eszközön.</span> A PIN tartalékként továbbra is működik.'
+        : available
+            ? 'PIN helyett Face ID-vel (vagy ujjlenyomattal) is feloldhatod az appot. A token titkosítva marad; a kulcsot csak sikeres azonosítás után adja ki az eszköz.'
+            : 'Ezen az eszközön vagy böngészőben nem érhető el.';
+    document.getElementById('bio-enable').classList.toggle('hidden', enabled || !available);
+    document.getElementById('bio-disable').classList.toggle('hidden', !enabled);
+}
+
+async function enableBio() {
+    pinError('');
+    const btn = document.getElementById('bio-enable');
+    btn.disabled = true;
+    try {
+        await Store.enableBio();
+        showToast('Face ID bekapcsolva');
+    } catch (ex) {
+        pinError(ex.message);
+    } finally {
+        btn.disabled = false;
+    }
+    renderLockSettings();
+}
+
+function disableBio() {
+    if (!confirm('Kikapcsolod a Face ID-s feloldást ezen az eszközön? A PIN továbbra is működik.')) return;
+    Store.disableBio();
+    showToast('Face ID kikapcsolva');
+    renderLockSettings();
 }
 
 function pinError(message) {
@@ -276,7 +337,7 @@ async function disablePin() {
     pinError('');
     const cur = document.getElementById('pin-cur').value;
     if (!cur) return pinError('A kikapcsoláshoz add meg a jelenlegi PIN-t.');
-    if (!confirm('Kikapcsolod a PIN-zárat? A token ezután titkosítás nélkül lesz tárolva ezen az eszközön.')) return;
+    if (!confirm('Kikapcsolod a PIN-zárat? A token ezután titkosítás nélkül lesz tárolva ezen az eszközön, és a Face ID-s feloldás is kikapcsol.')) return;
     try {
         await Store.removePin(cur);
         clearPinInputs();
