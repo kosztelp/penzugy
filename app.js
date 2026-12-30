@@ -110,6 +110,7 @@ function formatMoney(amount, currency) {
 
 async function init() {
     setupModalClosing();
+    setupSections();
     if (Store.isLocked()) {
         showLock();
         return;
@@ -1222,6 +1223,22 @@ function switchTab(tab) {
 
 function toggleModal(id) {
     document.getElementById(id).classList.toggle('hidden');
+}
+
+// A Tervezés fül összecsukható részei: alapból nyitva, az összecsukottakat az eszköz megjegyzi
+function setupSections() {
+    const key = 'pk_closed_sections';
+    const sections = [...document.querySelectorAll('details[data-section]')];
+    let closed = [];
+    try { closed = JSON.parse(localStorage.getItem(key)) || []; } catch (e) { /* alapállapot */ }
+    sections.forEach(d => {
+        d.open = !closed.includes(d.dataset.section);
+        d.addEventListener('toggle', () => {
+            try {
+                localStorage.setItem(key, JSON.stringify(sections.filter(x => !x.open).map(x => x.dataset.section)));
+            } catch (e) { /* tárolás nélkül is működik */ }
+        });
+    });
 }
 
 function setupModalClosing() {

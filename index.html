@@ -232,11 +232,12 @@
                 </div>
 
                 <!-- Várható bevételek -->
-                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-hourglass-half text-indigo-500"></i> Várható bevételek</h3>
-                        <button onclick="openExpectedModal()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-emerald-500"></i> Várható bevétel</button>
-                    </div>
+                <details open data-section="expected" class="group bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <summary class="cursor-pointer list-none flex items-center justify-between gap-3 text-lg font-bold text-slate-700">
+                        <span class="flex items-center gap-2"><i class="fa-solid fa-hourglass-half text-indigo-500"></i> Várható bevételek</span>
+                        <i class="fa-solid fa-chevron-down text-slate-400 text-sm transition-transform group-open:rotate-180"></i>
+                    </summary>
+                    <div class="mt-4 mb-4"><button onclick="openExpectedModal()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-emerald-500"></i> Várható bevétel</button></div>
                     <p class="text-sm text-slate-500 mb-4">Még nem érkezett meg, ezért nem számít bele az egyenlegbe. Ha megjött, nyomd meg a <i class="fa-solid fa-check text-emerald-600"></i> gombot: rendes bevétel lesz belőle.</p>
                     <div id="expected-summary" class="text-sm text-slate-600 mb-3"></div>
                     <div class="overflow-x-auto">
@@ -244,14 +245,15 @@
                             <tbody id="expected-list"></tbody>
                         </table>
                     </div>
-                </div>
+                </details>
 
                 <!-- Várható kiadások -->
-                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-file-invoice-dollar text-red-400"></i> Várható kiadások</h3>
-                        <button onclick="openExpectedModal(null, 'expense')" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-red-400"></i> Várható kiadás</button>
-                    </div>
+                <details open data-section="cost" class="group bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <summary class="cursor-pointer list-none flex items-center justify-between gap-3 text-lg font-bold text-slate-700">
+                        <span class="flex items-center gap-2"><i class="fa-solid fa-file-invoice-dollar text-red-400"></i> Várható kiadások</span>
+                        <i class="fa-solid fa-chevron-down text-slate-400 text-sm transition-transform group-open:rotate-180"></i>
+                    </summary>
+                    <div class="mt-4 mb-4"><button onclick="openExpectedModal(null, 'expense')" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-red-400"></i> Várható kiadás</button></div>
                     <p class="text-sm text-slate-500 mb-4">Még nincs kifizetve, ezért nem vonódik le az egyenlegből. Ha kifizetted, nyomd meg a <i class="fa-solid fa-check text-emerald-600"></i> gombot: levonja a számláról.</p>
                     <div id="cost-summary" class="text-sm text-slate-600 mb-3"></div>
                     <div class="overflow-x-auto">
@@ -259,14 +261,15 @@
                             <tbody id="cost-list"></tbody>
                         </table>
                     </div>
-                </div>
+                </details>
 
                 <!-- Realizált nyereség / veszteség -->
-                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-scale-balanced text-indigo-500"></i> Realizált eredmény</h3>
-                        <button onclick="openRealizedModal()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-indigo-500"></i> Veszteség / nyereség</button>
-                    </div>
+                <details open data-section="realized" class="group bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <summary class="cursor-pointer list-none flex items-center justify-between gap-3 text-lg font-bold text-slate-700">
+                        <span class="flex items-center gap-2"><i class="fa-solid fa-scale-balanced text-indigo-500"></i> Realizált eredmény</span>
+                        <i class="fa-solid fa-chevron-down text-slate-400 text-sm transition-transform group-open:rotate-180"></i>
+                    </summary>
+                    <div class="mt-4 mb-4"><button onclick="openRealizedModal()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-indigo-500"></i> Veszteség / nyereség</button></div>
                     <p class="text-sm text-slate-500 mb-4">Lezárt ügyletek nyeresége és vesztesége. Csak napló: az egyenlegeket és a teljes vagyont nem módosítja.</p>
                     <div id="realized-summary" class="text-sm text-slate-600 mb-3"></div>
                     <div class="overflow-x-auto">
@@ -274,7 +277,7 @@
                             <tbody id="realized-list"></tbody>
                         </table>
                     </div>
-                </div>
+                </details>
 
                 <!-- Bevételek (lecsukható) -->
                 <details class="group bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
