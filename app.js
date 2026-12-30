@@ -1079,20 +1079,21 @@ function renderGoalArchive() {
         const amt = g.archived_amount;
         const pct = amt != null && g.target_amount > 0 ? Math.round(amt / g.target_amount * 100) : null;
         const reached = pct !== null && pct >= 100;
-        return `<div class="flex flex-wrap items-center gap-3 border border-slate-100 rounded-xl p-3 text-sm">
-            <span>${reached ? '<i class="fa-solid fa-circle-check text-emerald-500"></i>' : '<i class="fa-solid fa-hourglass-end text-slate-400"></i>'}</span>
-            <div class="flex-1 min-w-0">
-                <div class="font-semibold text-slate-700">${esc(g.name)}</div>
-                <div class="text-xs text-slate-400">Archiválva: ${esc(fmtDateHu(g.archived))} · ${reached ? 'teljesült' : 'nem teljesült'}${(g.stages || []).length ? ` · ${g.stages.length} szakasz` : ''}</div>
+        // Név és gombok egy sorban, alatta az összeg, majd a dátum: keskeny kijelzőn sem csúszik egymásra
+        return `<div class="border border-slate-100 rounded-xl p-3 text-sm">
+            <div class="flex items-center gap-2">
+                ${reached ? '<i class="fa-solid fa-circle-check text-emerald-500"></i>' : '<i class="fa-solid fa-hourglass-end text-slate-400"></i>'}
+                <div class="flex-1 min-w-0 break-words font-semibold text-slate-700">${esc(g.name)}</div>
+                <div class="flex gap-1 whitespace-nowrap">
+                    <button onclick="unarchiveGoal(${g.id})" class="text-slate-400 hover:text-indigo-600 p-1" title="Visszaállítás az aktív célok közé"><i class="fa-solid fa-rotate-left"></i></button>
+                    <button onclick="deleteGoal(${g.id})" class="text-slate-400 hover:text-red-500 p-1" title="Végleges törlés"><i class="fa-solid fa-trash"></i></button>
+                </div>
             </div>
-            <div class="text-right whitespace-nowrap">
-                <div class="font-semibold text-slate-700">${amt != null ? formatMoney(amt, g.currency) : '–'} / ${formatMoney(g.target_amount, g.currency)}</div>
-                ${pct !== null ? `<div class="text-xs text-slate-400">${pct}%</div>` : ''}
+            <div class="mt-1 flex flex-wrap items-center justify-between gap-x-3">
+                <span class="font-semibold text-slate-700">${amt != null ? formatMoney(amt, g.currency) : '–'} / ${formatMoney(g.target_amount, g.currency)}</span>
+                ${pct !== null ? `<span class="text-xs text-slate-400">${pct}%</span>` : ''}
             </div>
-            <div class="flex gap-1">
-                <button onclick="unarchiveGoal(${g.id})" class="text-slate-400 hover:text-indigo-600 p-1" title="Visszaállítás az aktív célok közé"><i class="fa-solid fa-rotate-left"></i></button>
-                <button onclick="deleteGoal(${g.id})" class="text-slate-400 hover:text-red-500 p-1" title="Végleges törlés"><i class="fa-solid fa-trash"></i></button>
-            </div>
+            <div class="text-xs text-slate-400 mt-1">Archiválva: ${esc(fmtDateHu(g.archived))} · ${reached ? 'teljesült' : 'nem teljesült'}${(g.stages || []).length ? ` · ${g.stages.length} szakasz` : ''}</div>
         </div>`;
     }).join('');
 }
