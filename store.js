@@ -17,7 +17,7 @@ const Store = (() => {
     const STALE_RATES_MS = 2 * 24 * 3600 * 1000;
 
     const EMPTY_DATA = () => ({
-        version: 1, seq: {}, institutions: [], accounts: [], goals: [], income: [], transfers: [], expected: [], expenses: []
+        version: 1, seq: {}, institutions: [], accounts: [], goals: [], income: [], transfers: [], expected: [], expenses: [], realized: []
     });
 
     let data = null;       // financedata.json tartalma
@@ -797,6 +797,27 @@ const Store = (() => {
             remaining
         };
     }
+    // Realizált nyereség / veszteség: csak napló, egyenleget nem módosít. Az amount előjeles.
+    function parseRealized(body) {
+        if (!body || typeof body !== 'object') fail('Hibás kérés');
+        const amount = num(body, 'amount', 'Összeg', true, 0.01);
+        const accountId = body.account_id ? Number(body.account_id) : null;
+        if (accountId !== null && !Number.isInteger(accountId)) fail('Érvénytelen számla');
+        return {
+            name: text(body, 'name', 'Megnevezés', true, 100),
+            amount: body.kind === 'gain' ? amount : -amount,
+            currency: currency(body),
+            account_id: accountId,
+            date: dateField(body, 'date', 'Dátum'),
+            note: text(body, 'note', 'Megjegyzés', false, 200)
+        };
+    }
+    function realizedLabel(d, accountId) {
+        if (accountId === null) return null;
+        const acc = d.accounts.find(a => a.id === accountId);
+        if (!acc) fail('Nincs ilyen számla');
+        return accLabel(d, acc);
+    }
     function manualAccountOf(d, accountId) {
         const acc = d.accounts.find(a => a.id === accountId);
         if (!acc) fail('Nincs ilyen számla');
@@ -1168,6 +1189,42 @@ const Store = (() => {
                     list.splice(idx, 1);
                     return { status: 'success', reverted };
                 }, 'Kiadás törlése');
+
+            // ---------------- Realizált eredmény (napló, az egyenleget nem érinti)
+            case 'GET realized':
+                return [...(data.realized || [])].sort((a, b) => (b.date.localeCompare(a.date)) || b.id - a.id);
+
+            case 'POST realized': {
+                const values = parseRealized(body);
+                return mutate(d => {
+                    d.realized = d.realized || [];
+                    const r = { id: nextId(d, 'realized'), ...values, account_label: realizedLabel(d, values.account_id) };
+                    d.realized.push(r);
+                    return { status: 'success', id: r.id };
+                }, values.amount < 0 ? 'Realizált veszteség rögzítése' : 'Realizált nyereség rögzítése');
+            }
+
+            case 'PUT realized/:id': {
+                const values = parseRealized(body);
+                return mutate(d => {
+                    const r = (d.realized || []).find(x => x.id === id);
+                    if (!r) fail('Nincs ilyen tétel', 404);
+                    // Ha az eredeti számlát azóta törölték, a neve megmarad a naplóban
+                    const orphan = values.account_id === null && r.account_id !== null && !d.accounts.some(a => a.id === r.account_id);
+                    if (orphan) Object.assign(r, values, { account_id: r.account_id });
+                    else Object.assign(r, values, { account_label: realizedLabel(d, values.account_id) });
+                    return { status: 'success' };
+                }, 'Realizált eredmény módosítása');
+            }
+
+            case 'DELETE realized/:id':
+                return mutate(d => {
+                    const list = d.realized || [];
+                    const idx = list.findIndex(x => x.id === id);
+                    if (idx < 0) fail('Nincs ilyen tétel', 404);
+                    list.splice(idx, 1);
+                    return { status: 'success' };
+                }, 'Realizált eredmény törlése');
 
             case 'DELETE goals/:id':
                 return mutate(d => {

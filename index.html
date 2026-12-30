@@ -215,7 +215,7 @@
             <div id="view-goals" class="hidden space-y-6">
                 <div>
                     <h2 class="text-2xl font-bold text-slate-800">Tervezés</h2>
-                    <p class="text-slate-500 mt-1">Célok, várható bevételek és kiadások egy helyen.</p>
+                    <p class="text-slate-500 mt-1">Célok, várható bevételek és kiadások, realizált eredmény egy helyen.</p>
                 </div>
 
                 <!-- Pénzügyi célok -->
@@ -257,6 +257,21 @@
                     <div class="overflow-x-auto">
                         <table class="w-full text-left border-collapse">
                             <tbody id="cost-list"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Realizált nyereség / veszteség -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
+                        <h3 class="text-lg font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-scale-balanced text-indigo-500"></i> Realizált eredmény</h3>
+                        <button onclick="openRealizedModal()" class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-xl text-sm font-medium transition-colors"><i class="fa-solid fa-plus mr-1 text-indigo-500"></i> Veszteség / nyereség</button>
+                    </div>
+                    <p class="text-sm text-slate-500 mb-4">Lezárt ügyletek nyeresége és vesztesége. Csak napló: az egyenlegeket és a teljes vagyont nem módosítja.</p>
+                    <div id="realized-summary" class="text-sm text-slate-600 mb-3"></div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <tbody id="realized-list"></tbody>
                         </table>
                     </div>
                 </div>
@@ -762,6 +777,55 @@
                 </div>
                 <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-slate-100">
                     <button type="button" onclick="toggleModal('expectedModal')" class="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors">Mégsem</button>
+                    <button type="submit" class="px-5 py-2.5 bg-indigo-600 text-white font-medium rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">Mentés</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Realizált eredmény Modal -->
+    <div id="realizedModal" class="fixed inset-0 bg-slate-900 bg-opacity-40 backdrop-blur-sm hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded-2xl p-8 w-full max-w-md shadow-2xl max-h-[95vh] overflow-y-auto">
+            <h3 class="text-2xl font-bold text-slate-800 mb-6" id="realized-modal-title">Realizált eredmény</h3>
+            <form id="realized-form" onsubmit="saveRealized(event)">
+                <input type="hidden" id="realized-id">
+                <div class="mb-5 flex gap-4">
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2" for="realized-kind">Típus</label>
+                        <select id="realized-kind" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                            <option value="loss">Veszteség</option>
+                            <option value="gain">Nyereség</option>
+                        </select>
+                    </div>
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2" for="realized-date">Dátum</label>
+                        <input type="date" id="realized-date" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    </div>
+                </div>
+                <div class="mb-5 flex gap-4">
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2" for="realized-amount">Összeg</label>
+                        <input type="number" step="0.01" min="0.01" id="realized-amount" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    </div>
+                    <div class="w-1/2">
+                        <label class="block text-sm font-semibold text-slate-600 mb-2" for="realized-currency">Deviza</label>
+                        <select id="realized-currency" class="currency-select w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"></select>
+                    </div>
+                </div>
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2" for="realized-name">Mi volt ez?</label>
+                    <input type="text" id="realized-name" required maxlength="100" placeholder="Pl. részvény eladása" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                </div>
+                <div class="mb-5">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2" for="realized-account">Számla <span class="text-xs font-normal text-slate-400">(Opcionális)</span></label>
+                    <select id="realized-account" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"></select>
+                </div>
+                <div class="mb-8">
+                    <label class="block text-sm font-semibold text-slate-600 mb-2" for="realized-note">Megjegyzés <span class="text-xs font-normal text-slate-400">(Opcionális)</span></label>
+                    <input type="text" id="realized-note" maxlength="200" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                </div>
+                <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-slate-100">
+                    <button type="button" onclick="toggleModal('realizedModal')" class="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors">Mégsem</button>
                     <button type="submit" class="px-5 py-2.5 bg-indigo-600 text-white font-medium rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">Mentés</button>
                 </div>
             </form>

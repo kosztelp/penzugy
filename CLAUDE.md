@@ -36,11 +36,12 @@ npx tailwindcss@3 -c tailwind.config.js -i src/tailwind.input.css -o css/tailwin
 ## Az adatrepó (`kosztelp/data`, privát)
 
 - `financedata.json` – a fő adatfájl:
-  `{version, seq{}, institutions[{id,name}], accounts[...], goals[], income[], transfers[], expected[], expenses[]}`
+  `{version, seq{}, institutions[{id,name}], accounts[...], goals[], income[], transfers[], expected[], expenses[], realized[]}`
   - Egy intézmény (bank, pl. Revolut) alatt több alszámla van (`institution_id`).
   - `accounts` mezők: `id, institution_id, type, description, kind (manual|stock|bond), balance (csak manual), currency, is_persely, is_befektetes, ticker, quantity, manual_price, principal, start_date, maturity_date, rates_text, interest_mode, exclude_total` (`exclude_total: true` = szemikonnal kihagyva az összesítésből; csak akkor van jelen, ha igaz).
   - `expected` (várható bevételek, nem számít az egyenlegbe): `{id, account_id, amount, date (következő alkalom), day, category, note, kind (income|expense), repeat (none|monthly), remaining (null = folyamatos)}`. Végpontok: `POST expected/:id/receive` (bevételnél bevétel lesz belőle, kiadásnál levonja a számláról és `expenses`-be naplózza; ismétlődőnél a következő hónapra lép, a napot megtartva, hónapvégre igazítva), `POST expected/:id/skip`.
   - `expenses` – kifizetett várható kiadások naplója (`DELETE expenses/:id` visszaírja az összeget a számlára). Kiadási kategóriák: `EXPENSE_CATEGORIES` a `store.js`-ben.
+  - `realized` – realizált nyereség/veszteség naplója: `{id, name, amount (előjeles, veszteség < 0), currency, account_id|null, account_label, date, note}`. Csak napló: egyenleget és vagyont nem módosít. Éves és teljes nettó összesítés HUF-ban, mai árfolyamon.
   - `goals[].archived` ('YYYY-MM-DD') + `archived_amount`: kézzel archivált (teljesült vagy lejárt) cél, `PATCH goals/:id {archived}`; visszaállítható.
   - `goals[].stages` (opcionális): `[{name, amount, deadline?: 'YYYY-MM'}]` – halmozott mérföldkövek, mindegyik < `target_amount`, összeg szerint rendezve. A kártyán lecsukható lista; a nyitott célok azonosítói a `pk_open_stages` localStorage-kulcsban (alapból csukva).
   - A fejléc „Teljes vagyon” tooltipje (`renderWealthTooltip`): várható összeg a következő két hó 10-ére (vagyon + várható bevételek − várható kiadások), változás a `history` alapján, megoszlás, kihagyott alszámlák.

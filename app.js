@@ -8,6 +8,7 @@ let institutions = [];
 let transfersLog = [];
 let expectedList = [];
 let expensesLog = [];
+let realizedLog = [];
 let expenseCategories = ['Egyéb'];
 let wealthParts = { befektetes: 0, persely: 0, folyopenz: 0 };
 let incomeCategories = ['Fizetés', 'Egyéb'];
@@ -356,7 +357,7 @@ function saveLockTimeout() {
 // Ha az app a háttérből visszajön (pl. telefonon közben máshol módosítottál), friss adatot tölt
 async function reloadIfStale() {
     if (locking || !Store.hasToken() || Store.age() < 60 * 1000) return;
-    const openModal = ['accountModal', 'goalModal', 'incomeModal', 'transferModal', 'expectedModal']
+    const openModal = ['accountModal', 'goalModal', 'incomeModal', 'transferModal', 'expectedModal', 'realizedModal']
         .some(id => !document.getElementById(id).classList.contains('hidden'));
     if (openModal) return; // ne írjuk felül az épp kitöltött űrlap alatti adatokat
     try {
@@ -445,9 +446,10 @@ async function fetchData(refreshPrices = false) {
                 return [];
             })
         ]);
-        [expectedList, expensesLog] = await Promise.all([
+        [expectedList, expensesLog, realizedLog] = await Promise.all([
             api('/api/expected').catch(() => []),
-            api('/api/expenses').catch(() => [])
+            api('/api/expenses').catch(() => []),
+            api('/api/realized').catch(() => [])
         ]);
     } catch (e) {
         showToast(e.message, 'error');
@@ -460,6 +462,7 @@ async function fetchData(refreshPrices = false) {
     renderIncome();
     renderExpected();
     renderExpenses();
+    renderRealized();
     renderTransfers();
     renderRatesInfo();
     renderTokenWarning();
@@ -1221,7 +1224,7 @@ function toggleModal(id) {
 }
 
 function setupModalClosing() {
-    const modalIds = ['accountModal', 'goalModal', 'incomeModal', 'transferModal', 'expectedModal'];
+    const modalIds = ['accountModal', 'goalModal', 'incomeModal', 'transferModal', 'expectedModal', 'realizedModal'];
     // Kattintás a sötét háttérre bezárja
     modalIds.forEach(id => {
         const modal = document.getElementById(id);
@@ -1796,6 +1799,114 @@ async function deleteExpense(id) {
     try {
         const res = await api('/api/expenses/' + id, { method: 'DELETE' });
         showToast(res.reverted ? 'Kiadás törölve, egyenleg visszaállítva' : 'Kiadás törölve (a számla már nem létezik)');
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+    fetchData();
+}
+
+// ------------------------------------------------------------ Realizált nyereség / veszteség (csak napló)
+function signedMoney(amount, currency) {
+    return (amount < 0 ? '−' : '+') + formatMoney(Math.abs(amount), currency);
+}
+
+function renderRealized() {
+    const list = document.getElementById('realized-list');
+    const summary = document.getElementById('realized-summary');
+    if (!realizedLog.length) {
+        summary.innerHTML = '';
+        list.innerHTML = '<tr><td class="text-center py-4 text-slate-500 text-sm">Még nincs realizált eredmény. Pl. veszteséggel vagy nyereséggel eladott részvény.</td></tr>';
+        return;
+    }
+    // Évenkénti és teljes összesítés HUF-ban, mai árfolyamon
+    const years = {};
+    const total = { gain: 0, loss: 0 };
+    let missing = 0, foreign = false;
+    realizedLog.forEach(r => {
+        const h = convertToHUF(r.amount, r.currency);
+        if (h === null) { missing++; return; }
+        if (r.currency !== 'HUF') foreign = true;
+        const y = years[r.date.slice(0, 4)] = years[r.date.slice(0, 4)] || { gain: 0, loss: 0 };
+        [y, total].forEach(t => { if (h < 0) t.loss += h; else t.gain += h; });
+    });
+    const line = (label, t) => {
+        const net = t.gain + t.loss;
+        return `<div class="flex flex-wrap justify-between gap-x-4 py-1">
+            <span class="font-semibold">${esc(label)}</span>
+            <span><span class="text-emerald-600">+${formatMoney(t.gain, 'HUF')}</span> · <span class="text-red-500">−${formatMoney(Math.abs(t.loss), 'HUF')}</span> · nettó <b class="${net < 0 ? 'text-red-500' : 'text-emerald-600'}">${signedMoney(net, 'HUF')}</b></span>
+        </div>`;
+    };
+    const keys = Object.keys(years).sort().reverse();
+    summary.innerHTML = keys.map(y => line(y, years[y])).join('')
+        + (keys.length > 1 ? line('Összesen', total) : '')
+        + (foreign ? '<p class="text-xs text-slate-400 mt-1">A devizás tételek mai árfolyamon átszámolva.</p>' : '')
+        + (missing ? `<p class="text-xs text-amber-600 mt-1">${missing} tétel árfolyam hiányában kimaradt az összesítésből.</p>` : '');
+    list.innerHTML = realizedLog.map(r => {
+        const loss = r.amount < 0;
+        return `
+        <tr class="border-b border-slate-50 text-sm">
+            <td class="py-3 px-2 text-slate-600 whitespace-nowrap">${esc(r.date)}<div class="mt-1"><span class="${loss ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'} px-2 py-1 rounded-md text-xs font-semibold">${loss ? 'Veszteség' : 'Nyereség'}</span></div></td>
+            <td class="py-3 px-2 text-slate-600">${esc(r.name)}${r.account_label ? `<div class="text-xs text-slate-400">${esc(r.account_label)}</div>` : ''}${r.note ? `<div class="text-xs text-slate-400">${esc(r.note)}</div>` : ''}</td>
+            <td class="py-3 px-2 text-right font-semibold ${loss ? 'text-red-500' : 'text-emerald-600'} whitespace-nowrap">${signedMoney(r.amount, r.currency)}</td>
+            <td class="py-3 px-2 text-right whitespace-nowrap">
+                <button onclick="openRealizedModal(${r.id})" class="text-slate-400 hover:text-indigo-500 p-1" title="Szerkesztés"><i class="fa-solid fa-pen"></i></button>
+                <button onclick="deleteRealized(${r.id})" class="text-slate-400 hover:text-red-500 p-1" title="Törlés"><i class="fa-solid fa-trash"></i></button>
+            </td>
+        </tr>`;
+    }).join('');
+}
+
+function openRealizedModal(id = null) {
+    const r = id ? realizedLog.find(x => x.id === id) : null;
+    document.getElementById('realized-form').reset();
+    document.getElementById('realized-id').value = r ? r.id : '';
+    document.getElementById('realized-modal-title').textContent = r ? 'Realizált eredmény szerkesztése' : 'Realizált eredmény';
+    const select = document.getElementById('realized-account');
+    fillGroupedAccountSelect(select, accounts, a => `${a.description || a.type} (${a.currency})`);
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = r && r.account_label && !accounts.some(a => a.id === r.account_id) ? `${r.account_label} (törölt)` : 'Nincs megadva';
+    select.prepend(none);
+    select.value = r && accounts.some(a => a.id === r.account_id) ? r.account_id : '';
+    document.getElementById('realized-kind').value = r && r.amount > 0 ? 'gain' : 'loss';
+    document.getElementById('realized-currency').value = r ? r.currency : 'HUF';
+    document.getElementById('realized-date').value = r ? r.date : localISODate();
+    if (r) {
+        document.getElementById('realized-amount').value = Math.abs(r.amount);
+        document.getElementById('realized-name').value = r.name;
+        document.getElementById('realized-note').value = r.note || '';
+    }
+    toggleModal('realizedModal');
+    setTimeout(() => document.getElementById('realized-amount').focus(), 50);
+}
+
+async function saveRealized(ev) {
+    ev.preventDefault();
+    const val = k => document.getElementById('realized-' + k).value;
+    const id = val('id');
+    const body = { kind: val('kind'), amount: val('amount'), currency: val('currency'), name: val('name').trim(),
+                   account_id: val('account') || null, date: val('date'), note: val('note').trim() };
+    try {
+        await api('/api/realized' + (id ? '/' + id : ''), {
+            method: id ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+    } catch (err) {
+        showToast(err.message, 'error');
+        return;
+    }
+    toggleModal('realizedModal');
+    showToast(body.kind === 'gain' ? 'Realizált nyereség mentve' : 'Realizált veszteség mentve');
+    fetchData();
+}
+
+async function deleteRealized(id) {
+    const r = realizedLog.find(x => x.id === id);
+    if (!confirm(`Törlöd ezt a tételt${r ? ` (${r.name}, ${signedMoney(r.amount, r.currency)})` : ''}? Az egyenlegek nem változnak.`)) return;
+    try {
+        await api('/api/realized/' + id, { method: 'DELETE' });
+        showToast('Tétel törölve');
     } catch (err) {
         showToast(err.message, 'error');
     }
